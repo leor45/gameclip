@@ -1623,8 +1623,11 @@ del grabador de Medal (descompilado en una carpeta temporal, ya borrada; no se c
       arranque (15–16 frames de latencia, lo normal) y temporales vacíos al terminar.
 - [ ] ARC Raiders: sin API ni log de eventos (Medal tampoco lo soporta). Solo detección visual:
       `feature/eventos-arc-raiders`.
-- [ ] Rocket League: Stats API oficial en vivo (`DefaultStatsAPI.ini`, puerto 49123). Propuesto como
-      `feature/eventos-rocket-league`.
+- [x] **Rocket League (en vivo)** — `feature/eventos-rocket-league`, apilada sobre esta: Stats API
+      oficial por TCP (49123), jugador por el `Target` de la cámara, 14 eventos (goles por tipo, parada
+      épica, demolición, victoria…). Ajustes ofrece «Activar en Rocket League», que escribe el
+      `TAStatsAPI.ini` del usuario (no la carpeta del juego). Probado con un socket TCP real; falta una
+      exhibición real para fijar los `EventName` (ver «Verificación pendiente»).
 
 ## Resueltos fuera del código
 

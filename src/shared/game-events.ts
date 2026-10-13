@@ -27,7 +27,12 @@ export interface AutoClipGameDef {
   events: readonly GameEventDef[];
 }
 
-const ev = (id: string, label: string, priority: number, defaultEnabled: boolean): GameEventDef => ({
+const ev = (
+  id: string,
+  label: string,
+  priority: number,
+  defaultEnabled: boolean,
+): GameEventDef => ({
   id,
   label,
   priority,
@@ -83,7 +88,37 @@ export const AUTO_CLIP_GAMES: readonly AutoClipGameDef[] = [
       ev('death', 'Muerte', 300, false),
     ],
   },
+  {
+    game: 'Rocket League',
+    timing: 'live',
+    requirement:
+      'Usa la API de estadísticas oficial de Rocket League, que viene apagada: actívala con el botón y reinicia el juego.',
+    events: [
+      ev('goal', 'Gol', 1500, true),
+      ev('aerialGoal', 'Gol aéreo', 1800, true),
+      ev('bicycleGoal', 'Gol de chilena', 2000, true),
+      ev('overtimeGoal', 'Gol en la prórroga', 2100, true),
+      ev('hatTrick', 'Hat trick', 2200, true),
+      ev('longGoal', 'Gol desde lejos', 1600, false),
+      ev('backwardsGoal', 'Gol de espaldas', 1600, false),
+      ev('poolShot', 'Pool shot', 1600, false),
+      ev('turtleGoal', 'Gol de tortuga', 1600, false),
+      ev('epicSave', 'Parada épica', 1700, true),
+      ev('save', 'Parada', 800, false),
+      ev('demolish', 'Demolición', 700, false),
+      ev('assist', 'Asistencia', 600, false),
+      ev('victory', 'Victoria', 2500, true),
+    ],
+  },
 ];
+
+/** Estado de la Stats API de Rocket League (hay que activarla en el juego; ver Ajustes). */
+export interface RocketLeagueApiStatus {
+  enabled: boolean;
+  port: number;
+  /** El `TAStatsAPI.ini` del usuario, que es el que GameClip escribe al activarla. */
+  configPath: string;
+}
 
 /** Casillas del usuario: `games[juego][evento] = activado`. */
 export interface AutoClipSettings {

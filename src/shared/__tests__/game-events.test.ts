@@ -18,7 +18,7 @@ describe('catálogo de clips automáticos', () => {
   });
 
   it('los nombres de juego son los del detector', () => {
-    expect(AUTO_CLIP_GAMES.map((g) => g.game)).toEqual(['Fortnite', 'Valorant', 'League of Legends']);
+    expect(AUTO_CLIP_GAMES.map((g) => g.game)).toEqual(['Fortnite', 'Valorant', 'League of Legends', 'Rocket League']);
     expect(autoClipGame('Valorant')?.timing).toBe('postMatch');
     expect(autoClipGame('League of Legends')?.timing).toBe('live');
     expect(autoClipGame('Terraria')).toBeNull();

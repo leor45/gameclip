@@ -39,7 +39,13 @@ import { MouseHotkeys } from './capture/mouse-hotkeys';
 import { PushToTalk } from './capture/push-to-talk';
 import { SettingsStore } from './capture/settings-store';
 import { ExportManager } from './export/manager';
-import { createAutoClipService } from './game-events';
+import { createAutoClipService, type RocketLeaguePaths } from './game-events';
+import {
+  enableRocketLeagueApi,
+  rocketLeagueApiStatus,
+  rocketLeagueDefaultIni,
+  rocketLeagueUserIni,
+} from './game-events/rocket-league-config';
 import type { AutoClipService } from './game-events/service';
 import { GameIndexService, type InstalledGame } from './games';
 import { setExcludedAndRefresh } from './games/exclusions';
@@ -410,6 +416,19 @@ function setupLibrary(
   }
 }
 
+/**
+ * `.ini` de la Stats API de Rocket League: el del usuario (en Documentos, que puede estar en OneDrive) y
+ * el de la instalación, que sale del índice de juegos (Epic/Steam). Sin instalación conocida, solo el
+ * del usuario.
+ */
+function rocketLeaguePaths(): RocketLeaguePaths {
+  const rl = gamesIndex.installed().find((g) => g.name === 'Rocket League');
+  return {
+    userIni: rocketLeagueUserIni(app.getPath('documents')),
+    defaultIni: rl ? rocketLeagueDefaultIni(rl.installDir) : null,
+  };
+}
+
 function setupGameDetection(manager: CaptureManager): GameDetector {
   const d = new GameDetector({
     customGames: manager.getSettings().customGames,
@@ -658,7 +677,7 @@ app.whenReady().then(async () => {
   storage = libSetup?.storage ?? null;
   {
     const c = capture;
-    autoClips = createAutoClipService(c, () => c.getSettings().autoClips);
+    autoClips = createAutoClipService(c, () => c.getSettings().autoClips, rocketLeaguePaths);
     c.on('settings', () => autoClips?.settingsChanged());
   }
   detector = setupGameDetection(capture);
@@ -699,6 +718,15 @@ app.whenReady().then(async () => {
       // de «no son juegos» pide un refresco normal.
       rescan: (force) => refreshGameIndex(force),
       suggestName: (executable) => suggestGameName(executable, gameNames()),
+      rocketLeagueStatus: () => {
+        const p = rocketLeaguePaths();
+        return rocketLeagueApiStatus(p.userIni, p.defaultIni);
+      },
+      enableRocketLeague: () => {
+        const p = rocketLeaguePaths();
+        enableRocketLeagueApi(p.userIni);
+        return rocketLeagueApiStatus(p.userIni, p.defaultIni);
+      },
       installed: () => {
         const vistos = new Set<string>();
         return gamesIndex.installed().flatMap((j) => {

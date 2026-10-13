@@ -57,6 +57,8 @@ const games: GamesApi = {
     ipcRenderer.invoke(IpcChannel.GamesSuggestName, { executable }),
   listInstalled: () => ipcRenderer.invoke(IpcChannel.GamesListInstalled),
   setExcluded: (list) => ipcRenderer.invoke(IpcChannel.GamesSetExcluded, list),
+  rocketLeagueStatus: () => ipcRenderer.invoke(IpcChannel.GamesRocketLeagueStatus),
+  enableRocketLeagueApi: () => ipcRenderer.invoke(IpcChannel.GamesRocketLeagueEnable),
 };
 
 const library: LibraryApi = {
@@ -110,8 +112,7 @@ const overlay: OverlayApi = {
 };
 
 const perf: PerfApi = {
-  preview: (config: PerfOverlayConfig) =>
-    ipcRenderer.invoke(IpcChannel.PerfOverlayPreview, config),
+  preview: (config: PerfOverlayConfig) => ipcRenderer.invoke(IpcChannel.PerfOverlayPreview, config),
   onData: (listener: (data: PerfOverlayData) => void) => {
     const wrapped = (_event: unknown, data: PerfOverlayData) => listener(data);
     ipcRenderer.on(IpcEvent.PerfOverlayData, wrapped);

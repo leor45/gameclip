@@ -104,6 +104,8 @@ export function crearGameclipMock() {
       suggestName: vi.fn().mockResolvedValue(null),
       listInstalled: vi.fn().mockResolvedValue([]),
       setExcluded: vi.fn().mockImplementation((list) => Promise.resolve(list)),
+      rocketLeagueStatus: vi.fn().mockResolvedValue({ enabled: false, port: 49123, configPath: 'C:/TAStatsAPI.ini' }), // prettier-ignore
+      enableRocketLeagueApi: vi.fn().mockResolvedValue({ enabled: true, port: 49123, configPath: 'C:/TAStatsAPI.ini' }), // prettier-ignore
     },
     library: {
       list: vi.fn().mockResolvedValue([]),
