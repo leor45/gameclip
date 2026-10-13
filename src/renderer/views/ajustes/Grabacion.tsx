@@ -11,6 +11,7 @@ import { exeKey, resolveGameName, type CustomGame, type GameIndex } from '@share
 import DisplayPicker from '../../components/DisplayPicker';
 import GameIcon from '../../components/GameIcon';
 import { BotonQuitar } from './BotonQuitar';
+import { ClipsAutomaticos } from './ClipsAutomaticos';
 import { HotkeyInfo } from './HotkeyInfo';
 import { NoSonJuegos } from './NoSonJuegos';
 import { SeccionForm } from './SeccionForm';
@@ -182,6 +183,12 @@ export default function AjustesGrabacion() {
             ))}
           </div>
         </fieldset>
+
+        <ClipsAutomaticos
+          value={settings.autoClips}
+          onChange={(v) => set('autoClips', v)}
+          grabacionApagada={settings.recordingMode === 'off'}
+        />
 
         <fieldset>
           <legend className="gc-label">Cambio de juego</legend>

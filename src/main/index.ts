@@ -25,7 +25,7 @@ import { startApi, type ApiHandle } from '../../server/api';
 import { loadOrCreateSecret } from '../../server/auth/jwt-secret';
 import { ffmpegPath } from './paths';
 import { loginItemSettings } from './auto-launch';
-import { finalizarGrabacion, teardown } from './shutdown';
+import { finalizarGrabacion, finalizarPartida, teardown } from './shutdown';
 import { entornoReal, limpiarTemporales, registroEnDisco } from './temp-cleanup';
 import { CaptureManager } from './capture/manager';
 import type { ClipSavedInfo } from './capture/manager';
@@ -39,6 +39,8 @@ import { MouseHotkeys } from './capture/mouse-hotkeys';
 import { PushToTalk } from './capture/push-to-talk';
 import { SettingsStore } from './capture/settings-store';
 import { ExportManager } from './export/manager';
+import { createAutoClipService } from './game-events';
+import type { AutoClipService } from './game-events/service';
 import { GameIndexService, type InstalledGame } from './games';
 import { setExcludedAndRefresh } from './games/exclusions';
 import { suggestGameName } from './games/suggest';
@@ -78,6 +80,8 @@ let perfOverlay: PerfOverlayController | null = null;
 let perfSampler: PerfSampler | null = null;
 let tray: AppTray | null = null;
 let detector: GameDetector | null = null;
+/** Clips automáticos por eventos de juego (detectores por juego + recorte). */
+let autoClips: AutoClipService | null = null;
 let autoSwitchTimer: NodeJS.Timeout | null = null;
 /** Debounce de los cambios de monitores (ver watchDisplayChanges). */
 let displaysTimer: NodeJS.Timeout | null = null;
@@ -414,6 +418,7 @@ function setupGameDetection(manager: CaptureManager): GameDetector {
   d.on('games-changed', (list: RunningGameMatch[]) => {
     console.log('[games] en ejecución:', list.map((g) => g.name).join(', ') || '(ninguno)');
     void manager.setRunningGames(list);
+    autoClips?.setRunningGames(list.map((g) => g.name));
   });
   // Apareció un ejecutable desconocido (posible juego instalado con la app abierta): se reconstruye el
   // índice. Barato por la huella; el detector ya trae throttle para no encadenar re-índices.
@@ -651,6 +656,11 @@ app.whenReady().then(async () => {
   const libSetup = setupLibrary(capture);
   library = libSetup?.lib ?? null;
   storage = libSetup?.storage ?? null;
+  {
+    const c = capture;
+    autoClips = createAutoClipService(c, () => c.getSettings().autoClips);
+    c.on('settings', () => autoClips?.settingsChanged());
+  }
   detector = setupGameDetection(capture);
   overlay = new OverlayController(capture.getSettings().overlayEnabled);
   {
@@ -811,11 +821,18 @@ app.on('before-quit', (event) => {
   // Una grabación en curso se cierra de verdad ANTES de que will-quit destruya el pipeline: si no,
   // el MP4 quedaba con el vídeo en negro (solo audio), sin reubicar ni catalogar. Se cancela este
   // quit, se para la grabación y se vuelve a pedir el quit.
-  if (grabacionCerrada || capture?.getStatus().state !== 'recording') return;
+  // Lo mismo con el segmento de partida de los clips automáticos (su salida propia).
+  const hayGrabacion = capture?.getStatus().state === 'recording';
+  const hayPartida = capture?.matchRecordingActive() ?? false;
+  if (grabacionCerrada || !capture || (!hayGrabacion && !hayPartida)) return;
   event.preventDefault();
   if (cerrandoGrabacion) return;
   cerrandoGrabacion = true;
-  void finalizarGrabacion(capture, STOP_AL_SALIR_MS).finally(() => {
+  // Sin detectores: el cierre de una partida en curso no debe encolar nada más en la captura.
+  autoClips?.dispose();
+  autoClips = null;
+  const c = capture;
+  void Promise.all([finalizarGrabacion(c, STOP_AL_SALIR_MS), finalizarPartida(c, STOP_AL_SALIR_MS)]).finally(() => {
     grabacionCerrada = true;
     app.quit();
   });
@@ -826,6 +843,10 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  // Los detectores de clips automáticos tampoco: se sueltan sin cerrar partidas (sus temporales los
+  // barre el arranque siguiente si no los cerró ya el before-quit).
+  autoClips?.dispose();
+  autoClips = null;
   // El overlay de rendimiento y sus helpers no emiten hacia nadie: se apagan directo.
   perfSampler?.stop();
   perfOverlay?.destroy();
@@ -862,6 +883,7 @@ app.on('will-quit', () => {
 // GAMECLIP_SELFTEST_DELAY_MS retrasa el arranque de la grabación respecto al del buffer (para
 // medir la pérdida de arranque en función del GOP) y GAMECLIP_SELFTEST_RECORD_MS fija la duración.
 async function runSelfTest(manager: CaptureManager): Promise<void> {
+  if (process.env['GAMECLIP_SELFTEST'] === 'match') return runMatchSelfTest(manager);
   if (process.env['GAMECLIP_SELFTEST'] !== 'recording') return;
   const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const retardo = Number(process.env['GAMECLIP_SELFTEST_DELAY_MS'] ?? 0);
@@ -901,6 +923,59 @@ async function runSelfTest(manager: CaptureManager): Promise<void> {
   } catch (err) {
     console.log('[selftest] error:', err);
   } finally {
+    app.quit();
+  }
+}
+
+// GAMECLIP_SELFTEST=match: E2E de la grabación de partida de los clips automáticos con libobs real.
+// Necesita un juego compatible detectado (vale un proceso falso llamado como el de Fortnite). Graba
+// la partida, la parte con un rebuild a mitad, hace una grabación manual y un replay durante ella,
+// la termina y recorta tres clips (uno cruzando el corte entre segmentos) y uno en vivo.
+async function runMatchSelfTest(manager: CaptureManager): Promise<void> {
+  const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const juego = process.env['GAMECLIP_SELFTEST_GAME'] ?? 'Fortnite';
+  const log = (...a: unknown[]) => console.log('[selftest:match]', ...a);
+  const cursorOriginal = manager.getSettings().showMouseCursor;
+  try {
+    for (let i = 0; i < 60 && manager.getStatus().detectedGame !== juego; i++) await espera(1000);
+    if (manager.getStatus().detectedGame !== juego) throw new Error(`no se detectó ${juego}`);
+    await espera(3000);
+    log('estado antes:', JSON.stringify(manager.getStatus()));
+    await manager.beginMatch(juego);
+    const t0 = Date.now();
+    log('partida grabando:', manager.matchRecordingActive(), 'estado:', manager.getStatus().state);
+    await espera(8000);
+    await manager.setSettings({ showMouseCursor: !cursorOriginal }); // rebuild → segmento nuevo
+    log('rebuild hecho; partida grabando:', manager.matchRecordingActive());
+    await espera(5000);
+    const rec = await manager.startRecording();
+    log('grabación manual:', rec.state, rec.error ?? '');
+    await espera(3000);
+    const recFin = await manager.stopRecording();
+    log('grabación manual parada:', recFin.state, recFin.lastClipPath, recFin.error ?? '');
+    const rep = await manager.saveReplay();
+    log('replay normal:', rep.lastClipPath, rep.error ?? '');
+    await espera(4000);
+    const t1 = Date.now();
+    await manager.endMatch(juego);
+    log('partida terminada; grabando:', manager.matchRecordingActive(), 'duración', (t1 - t0) / 1000, 's');
+    const plan = (label: string, a: number, b: number) => ({ game: juego, label, eventIds: ['x'], start: a, end: b });
+    const clips = await manager.saveMatchClips(juego, [
+      plan('Prueba uno', t0 + 2000, t0 + 6000),
+      plan('Prueba cruce', t0 + 5000, t0 + 12000),
+      plan('Prueba final', t1 - 5000, t1 - 1000),
+    ]);
+    log('clips de partida:', JSON.stringify(clips));
+    await espera(6000);
+    const vivo = await manager.saveLiveClip(plan('Prueba vivo', Date.now() - 8000, Date.now() - 3000));
+    log('clip en vivo:', vivo);
+    log('estado después:', JSON.stringify(manager.getStatus()));
+  } catch (err) {
+    log('error:', err);
+  } finally {
+    if (manager.getSettings().showMouseCursor !== cursorOriginal) {
+      await manager.setSettings({ showMouseCursor: cursorOriginal });
+    }
     app.quit();
   }
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CAPTURE_SETTINGS } from '@shared/capture';
@@ -402,5 +402,43 @@ describe('Ajustes — Avanzado', () => {
 
     expect(mock().capture.setSettings).toHaveBeenCalledWith({ screenshotHdrCompatibility: false });
     // La de vídeo ni se envía: guardar solo manda lo que se tocó en la sección.
+  });
+});
+
+describe('Ajustes — Grabación: clips automáticos', () => {
+  it('lista los juegos compatibles plegados y guarda las casillas de cada uno', async () => {
+    const user = await irAAjustes();
+    await screen.findByText('Clips automáticos');
+    const resumen = screen.getByText('Valorant', { selector: 'summary span' });
+    const valorant = resumen.closest('details')!;
+    expect(valorant).not.toHaveAttribute('open');
+    expect(screen.getByText('Fortnite', { selector: 'summary span' })).toBeInTheDocument();
+    expect(screen.getByText('League of Legends', { selector: 'summary span' })).toBeInTheDocument();
+
+    await user.click(resumen);
+    const kill = within(valorant).getByLabelText('Kill');
+    expect(kill).not.toBeChecked(); // por defecto, solo los momentos grandes
+    expect(within(valorant).getByLabelText('Ace')).toBeChecked();
+    await user.click(kill);
+    await user.click(screen.getByRole('button', { name: 'Guardar ajustes' }));
+
+    expect(await screen.findByText('Ajustes guardados ✓')).toBeInTheDocument();
+    expect(mock().capture.setSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        autoClips: expect.objectContaining({
+          enabled: true,
+          games: expect.objectContaining({ Valorant: expect.objectContaining({ kill: true, ace: true }) }),
+        }),
+      }),
+    );
+  });
+
+  it('con el interruptor general apagado las casillas quedan deshabilitadas', async () => {
+    const user = await irAAjustes();
+    await user.click(await screen.findByLabelText(/Guardar un clip solo en los momentos clave/));
+    const fortnite = screen.getByText('Fortnite', { selector: 'summary span' }).closest('details')!;
+    await user.click(within(fortnite).getByText('Fortnite'));
+    expect(within(fortnite).getByLabelText('Victoria Magistral')).toBeDisabled();
+    expect(within(fortnite).getByText(/Grabar repeticiones/)).toBeInTheDocument();
   });
 });

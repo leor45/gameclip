@@ -562,6 +562,9 @@ function mediaFilesIn(dir: string): string[] {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (CARPETAS_DE_SISTEMA.has(entry.name.toLowerCase())) continue;
+      // Carpetas de trabajo propias (la grabación de partida de los clips automáticos): todo lo de
+      // dentro es temporal y se borra solo.
+      if (isTempMediaFile(entry.name)) continue;
       out.push(...mediaFilesIn(full));
       continue;
     }

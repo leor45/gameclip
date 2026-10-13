@@ -82,3 +82,29 @@ export async function finalizarGrabacion(capture: CapturaAlSalir, timeoutMs: num
     clearTimeout(timer);
   }
 }
+
+/** Lo que el cierre necesita de la captura para no dejar la grabación de partida a medias. */
+export interface PartidaAlSalir {
+  matchRecordingActive(): boolean;
+  discardMatches(): Promise<void>;
+}
+
+/**
+ * Antes de salir, cierra **de verdad** el segmento de partida de los clips automáticos (la misma
+ * regla que `finalizarGrabacion`: `teardown` no debe destruir una salida activa) y borra sus
+ * temporales: sin la partida terminada no hay eventos que recortar. Nunca rechaza ni cuelga el cierre.
+ */
+export async function finalizarPartida(capture: PartidaAlSalir, timeoutMs: number): Promise<void> {
+  if (!capture.matchRecordingActive()) return;
+  let timer: NodeJS.Timeout | undefined;
+  const tope = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  try {
+    await Promise.race([capture.discardMatches(), tope]);
+  } catch (err) {
+    console.error('[cierre] no se pudo cerrar la grabación de partida antes de salir:', err);
+  } finally {
+    clearTimeout(timer);
+  }
+}

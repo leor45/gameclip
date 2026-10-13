@@ -14,6 +14,9 @@ import {
   appTrackName,
   audioTrackLayout,
   buildOutputs,
+  buildMatchOutput,
+  MATCH_FILE_FORMAT,
+  MATCH_SIGNAL_TYPE,
   computePipelineSizes,
   effectiveCapture,
   encoderFamily,
@@ -823,5 +826,29 @@ describe('teardownPipeline — fuga de fuentes de vídeo', () => {
 
     expect(() => capture.teardownPipeline()).not.toThrow();
     expect(capture.sceneItems).toEqual([]);
+  });
+});
+
+describe('buildMatchOutput — salida «partida» de los clips automáticos', () => {
+  it('lleva encoder propio, el mismo mixer y nombre de temporal', () => {
+    const { osn, encoders, recordings } = fakeOsnOutputs();
+    const out = buildMatchOutput(osn, { ...OUTPUTS_CFG, onSignal: () => {} });
+    expect(encoders.map((e) => e.name)).toEqual(['gameclip-venc-match']);
+    expect(encoders[0].id).toBe('obs_nvenc_h264_tex');
+    expect(recordings).toHaveLength(1);
+    expect(out.recording.videoEncoder).toBe(out.encoder);
+    expect(out.recording.mixer).toBe(0b111);
+    expect(out.recording.format).toBe('mp4');
+    expect(out.recording.fileFormat).toBe(MATCH_FILE_FORMAT);
+    // La biblioteca ignora los archivos con el prefijo de temporal.
+    expect(MATCH_FILE_FORMAT.startsWith('.gameclip-')).toBe(true);
+  });
+
+  it('reetiqueta sus señales para que no se confundan con las de la grabación real', () => {
+    const { osn } = fakeOsnOutputs();
+    const recibidas: { type: string; signal: string }[] = [];
+    const out = buildMatchOutput(osn, { ...OUTPUTS_CFG, onSignal: (s) => recibidas.push(s) });
+    out.recording.signalHandler({ type: 'recording', signal: 'start', code: 0, error: '' });
+    expect(recibidas).toEqual([{ type: MATCH_SIGNAL_TYPE, signal: 'start', code: 0, error: '' }]);
   });
 });

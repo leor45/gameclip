@@ -5,8 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioDeviceInfo, CaptureSettings, EncoderInfo } from '@shared/capture';
 import { HapticMuteListener } from '../capture/app-audio-mute';
 import { ControllerCaptureListener } from '../capture/controller-capture';
-import { AIM_RETRY_INTERVAL_MS, AIM_RETRY_MAX, CaptureManager, gameExecutableForName } from '../capture/manager';
-import type { CaptureBackend, ClipSavedInfo } from '../capture/manager';
+import {
+  AIM_RETRY_INTERVAL_MS,
+  AIM_RETRY_MAX,
+  CaptureManager,
+  MATCH_DIR_NAME,
+  MATCH_EVENTS_TIMEOUT_MS,
+  gameExecutableForName,
+} from '../capture/manager';
+import type { CaptureBackend, ClipMedia, ClipSavedInfo } from '../capture/manager';
+import type { ClipPlan } from '../game-events/engine';
+import type { SegmentCut } from '../game-events/segments';
 import type { DisplayInfo } from '../capture/obs';
 import { SettingsStore } from '../capture/settings-store';
 
@@ -14,6 +23,20 @@ import { SettingsStore } from '../capture/settings-store';
 const noopHapticListener = () => new HapticMuteListener({ helperPath: () => null, spawn: () => ({ kill() {}, on() {} }) }); // prettier-ignore
 /** Listener del botón de mandos sin binario: apply/stop son no-op. */
 const noopControllerListener = () => new ControllerCaptureListener({ helperPath: () => null, spawn: () => ({ kill() {}, on() {}, onLine() {} }) }); // prettier-ignore
+
+/** ffmpeg falso para los clips automáticos: apunta los cortes y deja un archivo en la salida. */
+function mediaFalsa(duracionReplay = 60): ClipMedia & { cortes: { cut: SegmentCut; output: string }[] } {
+  const cortes: { cut: SegmentCut; output: string }[] = [];
+  return {
+    cortes,
+    probeDurationSec: () => Promise.resolve(duracionReplay),
+    cut: (cut, output) => {
+      cortes.push({ cut, output });
+      writeFileSync(output, 'corte');
+      return Promise.resolve(true);
+    },
+  };
+}
 
 /** Backend falso: registra llamadas y no toca libobs. */
 class FakeObs implements CaptureBackend {
@@ -50,6 +73,8 @@ class FakeObs implements CaptureBackend {
     gameExecutable: string | null,
   ): void {
     this.llamadas.push('buildPipeline');
+    // buildPipeline destruye TODAS las salidas: hacerlo con la partida grabando la perdería.
+    if (this.grabandoPartida) this.violaciones.push('buildPipeline con la partida grabando');
     this.ultimosAjustes = settings;
     this.buildCount++;
     this.ultimoScreen = screen;
@@ -108,6 +133,32 @@ class FakeObs implements CaptureBackend {
     this.grabando = false;
     return Promise.resolve(this.archivoGrabacion);
   }
+  /** Salida «partida» de los clips automáticos. */
+  grabandoPartida = false;
+  falloPartida = false;
+  /** Carpeta donde el manager pidió grabar la partida, y archivo que "devuelve" cada segmento. */
+  dirPartida: string | null = null;
+  segmentos = 0;
+  violaciones: string[] = [];
+  startMatchRecording(dir: string): Promise<void> {
+    this.llamadas.push('startMatchRecording');
+    if (this.falloPartida) return Promise.reject(new Error('libobs: la partida no arrancó'));
+    this.dirPartida = dir;
+    this.grabandoPartida = true;
+    return Promise.resolve();
+  }
+  stopMatchRecording(): Promise<string> {
+    this.llamadas.push('stopMatchRecording');
+    this.grabandoPartida = false;
+    this.segmentos++;
+    const file = join(this.dirPartida ?? '.', `.gameclip-partida ${this.segmentos}.mp4`);
+    try {
+      writeFileSync(file, 'segmento');
+    } catch {
+      // carpeta inexistente en tests que no la usan
+    }
+    return Promise.resolve(file);
+  }
   /** Pistas nombradas que el manager remuxará; null = no aplica (por defecto). */
   tracks: { index: number; name: string }[] | null = null;
   namedTracks(): { index: number; name: string }[] | null {
@@ -135,6 +186,7 @@ describe('CaptureManager (modos de buffer y detección de juegos)', () => {
   function crear(
     ajustes: Partial<CaptureSettings> = {},
     displayByIndex?: (index: number) => DisplayInfo | null,
+    extra: { media?: ClipMedia; now?: () => number } = {},
   ): CaptureManager {
     const store = new SettingsStore(join(dir, 'settings.json'));
     store.save({ ...ajustes, outputDir: join(dir, 'salida') });
@@ -155,6 +207,8 @@ describe('CaptureManager (modos de buffer y detección de juegos)', () => {
       },
       noopHapticListener(),
       noopControllerListener(),
+      extra.media ?? mediaFalsa(),
+      extra.now,
     );
   }
 
@@ -1495,6 +1549,203 @@ describe('CaptureManager (modos de buffer y detección de juegos)', () => {
       await manager.stopRecording();
 
       expect(guardados[0].filePath).toBe('C:\\v\\no-existe.mp4');
+    });
+  });
+  describe('clips automáticos (invariantes de grabación)', () => {
+    const FORTNITE = { name: 'Fortnite', executable: 'FortniteClient-Win64-Shipping.exe' };
+    const T0 = 1_800_000_000_000;
+
+    /** Manager con un juego activo en perfil de juego y el búfer corriendo. */
+    async function enPartida(ajustes: Partial<CaptureSettings> = {}, extra: Parameters<typeof crear>[2] = {}) {
+      const manager = crear({ bufferMode: 'always', ...ajustes }, undefined, extra);
+      await manager.initialize();
+      await manager.setRunningGames([FORTNITE]);
+      return manager;
+    }
+
+    const plan = (start: number, end: number, label = 'Doble kill'): ClipPlan => ({
+      game: 'Fortnite',
+      label,
+      eventIds: ['doubleKill'],
+      start,
+      end,
+    });
+
+    const segmento = (n: number) => join(dir, 'salida', MATCH_DIR_NAME, `.gameclip-partida ${n}.mp4`);
+
+    it('la partida graba en su salida propia sin cambiar el estado visible ni el búfer', async () => {
+      const manager = await enPartida();
+      const antes = manager.getStatus();
+      await manager.beginMatch('Fortnite');
+      expect(obs.llamadas).toContain('startMatchRecording');
+      expect(obs.dirPartida).toBe(join(dir, 'salida', MATCH_DIR_NAME));
+      expect(manager.matchRecordingActive()).toBe(true);
+      expect(manager.getStatus().state).toBe(antes.state);
+      expect(obs.bufferActivo).toBe(true);
+      expect(obs.llamadas).not.toContain('stopReplayBuffer');
+    });
+
+    it('sin el juego activo en perfil de juego no se graba nada', async () => {
+      const manager = crear({ bufferMode: 'always' });
+      await manager.initialize();
+      await manager.beginMatch('Fortnite'); // escritorio, sin Fortnite corriendo
+      expect(obs.llamadas).not.toContain('startMatchRecording');
+      expect(manager.matchRecordingActive()).toBe(false);
+    });
+
+    it('un rebuild a mitad cierra el segmento ANTES de destruir las salidas y abre otro después', async () => {
+      const manager = await enPartida();
+      await manager.beginMatch('Fortnite');
+      obs.llamadas = [];
+      await manager.setSettings({ fps: 30 }); // ajuste del pipeline: reconstruye
+      expect(obs.violaciones).toEqual([]);
+      const i = obs.llamadas;
+      expect(i).toContain('buildPipeline');
+      expect(i.indexOf('stopMatchRecording')).toBeLessThan(i.indexOf('buildPipeline'));
+      expect(i.lastIndexOf('startMatchRecording')).toBeGreaterThan(i.indexOf('buildPipeline'));
+      expect(manager.matchRecordingActive()).toBe(true);
+    });
+
+    it('una grabación manual a mitad de partida no la toca (y el búfer se pausa como siempre)', async () => {
+      const manager = await enPartida();
+      await manager.beginMatch('Fortnite');
+      obs.llamadas = [];
+      await manager.startRecording();
+      expect(manager.getStatus().state).toBe('recording');
+      expect(obs.llamadas).toContain('stopReplayBuffer');
+      expect(obs.llamadas).not.toContain('stopMatchRecording');
+      await manager.stopRecording();
+      expect(manager.getStatus().state).toBe('buffering');
+      expect(obs.grabandoPartida).toBe(true);
+      expect(obs.violaciones).toEqual([]);
+    });
+
+    it('el modo off corta la partida', async () => {
+      const manager = await enPartida();
+      await manager.beginMatch('Fortnite');
+      await manager.setSettings({ recordingMode: 'off' });
+      expect(obs.grabandoPartida).toBe(false);
+      expect(manager.matchRecordingActive()).toBe(false);
+    });
+
+    it('si el juego se cierra, el segmento se cierra antes de reconstruir al escritorio', async () => {
+      const manager = await enPartida();
+      await manager.beginMatch('Fortnite');
+      await manager.setRunningGames([]);
+      expect(obs.grabandoPartida).toBe(false);
+      expect(obs.violaciones).toEqual([]);
+    });
+
+    it('un fallo de libobs en la partida no toca el estado, el error visible ni el búfer', async () => {
+      const manager = await enPartida();
+      const antes = manager.getStatus();
+      obs.falloPartida = true;
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await manager.beginMatch('Fortnite');
+      err.mockRestore();
+      expect(manager.getStatus()).toEqual(antes);
+      expect(obs.bufferActivo).toBe(true);
+      expect(manager.matchRecordingActive()).toBe(false);
+      // Y el replay sigue funcionando.
+      await manager.saveReplay();
+      expect(obs.llamadas).toContain('saveReplay');
+    });
+
+    it('al terminar, recorta los clips del segmento, los nombra con el evento y borra la grabación', async () => {
+      let ahora = T0;
+      const media = mediaFalsa();
+      const manager = await enPartida({}, { media, now: () => ahora });
+      const guardados: ClipSavedInfo[] = [];
+      manager.on('clip-saved', (info: ClipSavedInfo) => guardados.push(info));
+      await manager.beginMatch('Fortnite');
+      ahora = T0 + 600_000;
+      await manager.endMatch('Fortnite');
+      expect(existsSync(segmento(1))).toBe(true);
+
+      const files = await manager.saveMatchClips('Fortnite', [plan(T0 + 100_000, T0 + 120_000)]);
+      expect(media.cortes).toHaveLength(1);
+      expect(media.cortes[0].cut).toEqual({ file: segmento(1), startSec: 100, durationSec: 20 });
+      expect(files).toHaveLength(1);
+      expect(files[0]).toContain(join('salida', 'Fortnite', 'Fortnite Doble kill '));
+      expect(existsSync(files[0])).toBe(true);
+      expect(guardados).toEqual([{ filePath: files[0], source: 'replay', game: 'Fortnite' }]);
+      expect(existsSync(segmento(1))).toBe(false);
+    });
+
+    it('un tramo fuera de lo grabado no da clip, y la grabación se borra igual', async () => {
+      let ahora = T0;
+      const media = mediaFalsa();
+      const manager = await enPartida({}, { media, now: () => ahora });
+      await manager.beginMatch('Fortnite');
+      ahora = T0 + 60_000;
+      await manager.endMatch('Fortnite');
+      const files = await manager.saveMatchClips('Fortnite', [plan(T0 + 500_000, T0 + 520_000)]);
+      expect(files).toEqual([]);
+      expect(media.cortes).toEqual([]);
+      expect(existsSync(segmento(1))).toBe(false);
+    });
+
+    it('una partida terminada sin eventos caduca y se borra', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const manager = await enPartida();
+        await manager.beginMatch('Fortnite');
+        await manager.endMatch('Fortnite');
+        expect(existsSync(segmento(1))).toBe(true);
+        vi.advanceTimersByTime(MATCH_EVENTS_TIMEOUT_MS);
+        expect(existsSync(segmento(1))).toBe(false);
+        expect(await manager.saveMatchClips('Fortnite', [plan(0, 1)])).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('clip en vivo: guarda el búfer, recorta el tramo y no deja el replay entero en la biblioteca', async () => {
+      const ahora = T0 + 60_000;
+      const media = mediaFalsa(60);
+      const manager = await enPartida({}, { media, now: () => ahora });
+      const replay = join(dir, 'salida', 'Replay 1.mp4');
+      writeFileSync(replay, 'replay');
+      obs.archivoReplay = replay;
+      const guardados: ClipSavedInfo[] = [];
+      manager.on('clip-saved', (info: ClipSavedInfo) => guardados.push(info));
+
+      const file = await manager.saveLiveClip(plan(T0 + 30_000, T0 + 50_000, 'Triple kill'));
+      // El replay acaba "ahora" y dura 60 s: empieza en T0. El tramo va de 30 a 50 s.
+      expect(media.cortes[0].cut.startSec).toBe(30);
+      expect(media.cortes[0].cut.durationSec).toBe(20);
+      expect(file).toContain(join('salida', 'Fortnite', 'Fortnite Triple kill '));
+      expect(guardados.map((g) => g.filePath)).toEqual([file]);
+      expect(existsSync(replay)).toBe(false);
+      expect(existsSync(media.cortes[0].cut.file)).toBe(false);
+    });
+
+    it('clip en vivo con grabación manual (búfer pausado): no guarda nada', async () => {
+      const media = mediaFalsa();
+      const manager = await enPartida({}, { media });
+      await manager.startRecording();
+      obs.llamadas = [];
+      expect(await manager.saveLiveClip(plan(T0, T0 + 10_000))).toBeNull();
+      expect(obs.llamadas).not.toContain('saveReplay');
+      expect(media.cortes).toEqual([]);
+    });
+
+    it('al salir se cierra el segmento y se borra todo', async () => {
+      const manager = await enPartida();
+      await manager.beginMatch('Fortnite');
+      await manager.discardMatches();
+      expect(obs.grabandoPartida).toBe(false);
+      expect(manager.matchRecordingActive()).toBe(false);
+      expect(existsSync(segmento(1))).toBe(false);
+    });
+
+    it('al arrancar se vacía la carpeta de partidas de un cierre sucio', async () => {
+      const carpeta = join(dir, 'salida', MATCH_DIR_NAME);
+      mkdirSync(carpeta, { recursive: true });
+      writeFileSync(join(carpeta, '.gameclip-partida vieja.mp4'), 'x');
+      const manager = crear();
+      await manager.initialize();
+      expect(existsSync(carpeta)).toBe(false);
     });
   });
 });
