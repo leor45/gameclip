@@ -84,6 +84,7 @@ describe('autoClipGame con el nombre del launcher', () => {
     expect(autoClipGame('Fortnite®')?.game).toBe('Fortnite');
     expect(autoClipGame('  League of Legends™ ')?.game).toBe('League of Legends');
     expect(autoClipsActiveFor(DEFAULT_AUTO_CLIPS, 'VALORANT')).toBe(true);
+    expect(autoClipGame('Rocket League®')?.game).toBe('Rocket League'); // el caso del E2E (Epic)
     expect(autoClipGame('Fortnite Festival')).toBeNull();
   });
 });
