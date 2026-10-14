@@ -1705,6 +1705,26 @@ dato sin encajar (aquí: que elevar a admin no cambiara nada), ese dato es la pi
 
 ## Bugs abiertos (pendientes de su propia rama `fix/`)
 
+### 🐞 Un replay pedido justo al parar una grabación manual sale casi vacío
+
+> **Decisión del owner (2026-10-13):** anotado para arreglarlo después, en su propia rama.
+
+**Síntoma:** si se guarda un clip de replay (atajo, botón o mando) justo después de parar una grabación
+manual, el MP4 dura una fracción de segundo. Medido en los dos E2E de `GAMECLIP_SELFTEST=match`
+(2026-10-13): grabación manual de 3 s parada y replay acto seguido → **0,07 s** y **0,03 s**, con vídeo
+y las 4 pistas de audio, pero sin contenido útil.
+
+**Causa raíz:** `feature/buffer-pausado-al-grabar` para el búfer de repetición mientras dura la
+grabación manual y lo **rearranca de cero** al pararla (`settleAfterRecording` → `reconcileBuffer`).
+El replay inmediato guarda lo poco que lleva el búfer nuevo. Es preexistente: no lo introdujo
+`feature/eventos-auto-clip`, solo lo destapó su selftest.
+
+**Dirección del arreglo (a decidir en su spec):** que el replay justo tras una grabación devuelva algo
+útil (p. ej. no guardar si el búfer tiene menos de N segundos y avisar en el overlay, como ya se hace
+con `replay-skipped` durante la grabación), o no pausar el búfer con encoders por hardware, donde
+codificar dos veces apenas cuesta. Ojo con el invariante del overlay y con el coste en x264.
+
+
 ### 🐞 El perfil de juego se decide por proceso, no por ventana (menú de LoL)
 
 > **Decisión del owner (2026-10-09):** fuera de la v0.9.8. Va en su propia tarea (spec + plan), junto
