@@ -170,12 +170,14 @@
   color: var(--paper);
 }
 
+/* Texto de ayuda: recto y en gris. La jerarquía la da el color y el tamaño, no la cursiva. */
 .settings-hint {
   margin: 0;
+  max-width: 72ch;
   font-size: 13px;
-  font-style: italic;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--dim);
+  text-wrap: pretty;
 }
 
 .settings-hint em {
@@ -868,39 +870,133 @@
 
 /* ── Grabación: clips automáticos ──────────────────────────────────────────── */
 
-/* Un desplegable por juego, como el índice de Desarrollo: plegado no ocupa más que una línea. */
+/* Una fila por juego en la lista de filetes de Ajustes; se despliega con sus eventos en pastillas. */
 .autoclips-juegos {
-  display: grid;
-  gap: 8px;
+  margin-top: 4px;
 }
 
 .autoclips-juego > summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  padding: 10px 4px 10px 0;
+  list-style: none;
   cursor: pointer;
-  color: var(--paper);
-  font-size: 14px;
+  border-radius: var(--radius-sm);
 }
 
-.autoclips-juego > summary:hover {
+.autoclips-juego > summary::-webkit-details-marker {
+  display: none;
+}
+
+.autoclips-juego > summary:focus-visible {
+  outline: 2px solid var(--sello);
+  outline-offset: 2px;
+}
+
+.autoclips-titulo {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.autoclips-nombre {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--paper);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.autoclips-modo {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* Eventos activos / total: cifra tabular para que las filas alineen. */
+.autoclips-cuenta {
+  min-width: 3.5ch;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font: 500 12px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--dim);
+}
+
+.autoclips-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--dim);
+  transition: transform 0.15s ease-out;
+}
+
+.autoclips-juego > summary:hover .autoclips-nombre,
+.autoclips-juego > summary:hover .autoclips-chev,
+.autoclips-juego[open] .autoclips-chev {
   color: var(--sello);
 }
 
-.autoclips-juego > summary small {
-  color: var(--dim);
-  font-size: 12px;
+.autoclips-juego[open] .autoclips-chev {
+  transform: rotate(180deg);
 }
 
-.autoclips-juego[open] > summary {
-  margin-bottom: 8px;
+/* El cuerpo arranca en la columna del nombre (icono 24 px + hueco 12 px). */
+.autoclips-cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 0 16px 36px;
 }
 
-.autoclips-eventos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 6px 16px;
-  margin: 8px 0 4px 34px;
+/* Interruptor general apagado: la lista se apaga con él, pero se puede seguir desplegando. */
+.autoclips-juegos.is-off .autoclips-cuerpo .settings-chips,
+.autoclips-juegos.is-off .autoclips-cuenta {
+  opacity: 0.45;
+}
+
+.autoclips-juegos.is-off .settings-chip {
+  cursor: not-allowed;
+}
+
+/* Rocket League: estado de su Stats API, con un punto que dice si está activa. */
+.autoclips-api {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.autoclips-estado {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--paper);
+}
+
+.autoclips-estado::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rec);
+}
+
+.autoclips-estado.is-on::before {
+  background: var(--sello);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .autoclips-chev {
+    transition: none;
+  }
 }
 
 /* ── Desarrollo: índice de detección ───────────────────────────────────────── */

@@ -92,7 +92,7 @@ export const AUTO_CLIP_GAMES: readonly AutoClipGameDef[] = [
     game: 'Rocket League',
     timing: 'live',
     requirement:
-      'Usa la API de estadísticas oficial de Rocket League, que viene apagada: actívala con el botón y reinicia el juego.',
+      'Usa la API de estadísticas oficial del juego. Tras activarla, reinicia Rocket League para que la cargue.',
     events: [
       ev('goal', 'Gol', 1500, true),
       ev('aerialGoal', 'Gol aéreo', 1800, true),
