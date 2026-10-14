@@ -136,6 +136,14 @@ describe('AutoClipService', () => {
     expect(t.detectores[0].parado).toBe(1);
   });
 
+  it('regresión: reconoce el juego con el nombre del launcher (VALORANT) y crea su detector canónico', () => {
+    const t = montar();
+    t.svc.setRunningGames(['VALORANT']);
+    expect(t.detectores.map((d) => d.game)).toEqual(['Valorant']);
+    t.svc.setRunningGames([]);
+    expect(t.detectores[0].parado).toBe(1);
+  });
+
   it('apagar el interruptor general para los detectores', () => {
     const t = montar();
     t.svc.setRunningGames(['Valorant']);

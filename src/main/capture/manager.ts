@@ -17,6 +17,7 @@ import {
 } from '@shared/capture';
 import { KNOWN_GAME_PROCESSES, exeKey } from '@shared/games';
 import type { RunningGameMatch } from '@shared/games';
+import { autoClipGame } from '@shared/game-events';
 import type { ClipSource } from '@shared/library';
 import { TEMP_FILE_PREFIX } from '@shared/library';
 import { cutSegment, probeDurationSec } from '../export/cut';
@@ -87,7 +88,10 @@ export function ffmpegClipMedia(ffmpegPath: string): ClipMedia {
 
 /** Partida grabándose (o recién terminada) para los clips automáticos. */
 interface MatchRecordingState {
+  /** Juego del catálogo de clips automáticos. */
   game: string;
+  /** Nombre del juego tal como lo da el detector («FORTNITE®»): el de la carpeta y la biblioteca. */
+  displayName: string;
   segments: RecordedSegment[];
   /** Inicio del segmento en curso; null = no se está grabando ahora mismo. */
   segmentStart: number | null;
@@ -752,7 +756,10 @@ export class CaptureManager extends EventEmitter {
   async beginMatch(game: string): Promise<void> {
     await this.queueTask(async () => {
       if (this.match) await this.closeMatch();
-      this.match = { game, segments: [], segmentStart: null };
+      // El nombre real del juego activo, si es este: con él se etiquetan los clips, como los manuales.
+      const activo = this.activeGame?.name;
+      const displayName = activo && this.isActiveAutoClipGame(game) ? activo : game;
+      this.match = { game, displayName, segments: [], segmentStart: null };
       await this.syncMatchSegment();
     });
   }
@@ -785,7 +792,12 @@ export class CaptureManager extends EventEmitter {
       for (const [i, plan] of plans.entries()) {
         const cut = locateCut(plan, match.segments);
         if (!cut) continue;
-        const file = await this.cutToLibrary(cut, plan, `${TEMP_FILE_PREFIX}corte-${this.now()}-${i}.mp4`);
+        const file = await this.cutToLibrary(
+          cut,
+          plan,
+          match.displayName,
+          `${TEMP_FILE_PREFIX}corte-${this.now()}-${i}.mp4`,
+        );
         if (file) saved.push(file);
       }
     } finally {
@@ -802,9 +814,11 @@ export class CaptureManager extends EventEmitter {
   async saveLiveClip(plan: ClipPlan): Promise<string | null> {
     let raw: string | null = null;
     let savedAt = 0;
+    let gameName = plan.game;
     await this.queueTask(async () => {
       if (this.getSettings().recordingMode === 'off' || !this.bufferRunning) return;
-      if (this.activeGame?.name !== plan.game) return;
+      if (!this.isActiveAutoClipGame(plan.game)) return;
+      gameName = this.activeGame!.name;
       try {
         const file = await this.obs.saveReplay();
         savedAt = this.now();
@@ -823,7 +837,7 @@ export class CaptureManager extends EventEmitter {
       const dur = await this.media.probeDurationSec(source);
       const cut = dur ? locateInReplay(plan, source, savedAt, dur) : null;
       if (!cut) return null;
-      return await this.cutToLibrary(cut, plan, `${TEMP_FILE_PREFIX}corte-${savedAt}.mp4`);
+      return await this.cutToLibrary(cut, plan, gameName, `${TEMP_FILE_PREFIX}corte-${savedAt}.mp4`);
     } finally {
       this.deleteFiles([source]);
     }
@@ -843,15 +857,20 @@ export class CaptureManager extends EventEmitter {
   }
 
   /** Recorta, nombra con el evento y lleva el clip a la carpeta del juego. Null si el corte falla. */
-  private async cutToLibrary(cut: SegmentCut, plan: ClipPlan, tempName: string): Promise<string | null> {
+  private async cutToLibrary(
+    cut: SegmentCut,
+    plan: ClipPlan,
+    gameName: string,
+    tempName: string,
+  ): Promise<string | null> {
     const out = join(this.matchDir(), tempName);
     if (!(await this.media.cut(cut, out))) {
       this.deleteFiles([out]);
       return null;
     }
-    const file = await this.finishSavedClip(out, plan.game, { label: plan.label, date: new Date(plan.start) });
+    const file = await this.finishSavedClip(out, gameName, { label: plan.label, date: new Date(plan.start) });
     this.setStatus({ lastClipPath: file });
-    this.emitClipSaved(file, 'replay', plan.game);
+    this.emitClipSaved(file, 'replay', gameName);
     return file;
   }
 
@@ -877,8 +896,13 @@ export class CaptureManager extends EventEmitter {
       this.getSettings().recordingMode !== 'off' &&
       this.builtProfile === 'game' &&
       !this.pendingRebuild &&
-      this.activeGame?.name === game
+      this.isActiveAutoClipGame(game)
     );
+  }
+
+  /** ¿El juego activo es este juego del catálogo? (el nombre del detector puede llevar ® o ™). */
+  private isActiveAutoClipGame(game: string): boolean {
+    return autoClipGame(this.activeGame?.name)?.game === game;
   }
 
   /** Arranca o corta el segmento según toque. Idempotente; nunca lanza. Llamar dentro de la cola. */

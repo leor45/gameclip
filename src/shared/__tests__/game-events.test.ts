@@ -74,3 +74,16 @@ describe('autoClipsActiveFor', () => {
     expect(autoClipsActiveFor(sinEventos, 'Fortnite')).toBe(false);
   });
 });
+
+// Regresión: el detector de juegos da el nombre del catálogo del launcher, que puede llevar ® o ™ o
+// ir en mayúsculas («Rocket League®» de Epic, «VALORANT» de Riot). Con igualdad exacta el juego no
+// se reconocía y sus clips automáticos no arrancaban nunca (visto en el E2E de integración).
+describe('autoClipGame con el nombre del launcher', () => {
+  it('ignora ®, ™, ©, mayúsculas y espacios de más', () => {
+    expect(autoClipGame('VALORANT')?.game).toBe('Valorant');
+    expect(autoClipGame('Fortnite®')?.game).toBe('Fortnite');
+    expect(autoClipGame('  League of Legends™ ')?.game).toBe('League of Legends');
+    expect(autoClipsActiveFor(DEFAULT_AUTO_CLIPS, 'VALORANT')).toBe(true);
+    expect(autoClipGame('Fortnite Festival')).toBeNull();
+  });
+});

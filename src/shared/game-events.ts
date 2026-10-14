@@ -92,9 +92,20 @@ export interface AutoClipSettings {
   games: Record<string, Record<string, boolean>>;
 }
 
+/** Nombre comparable: sin ®/™/©, sin espacios de más y en minúsculas. */
+function nombreComparable(name: string): string {
+  return name.replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Juego del catálogo a partir del nombre que da el detector. Ese nombre sale del catálogo del launcher
+ * y puede venir con ® o ™ o en mayúsculas («Rocket League®» de Epic, «VALORANT» de Riot): se compara
+ * sin ellos.
+ */
 export function autoClipGame(game: string | null | undefined): AutoClipGameDef | null {
   if (!game) return null;
-  return AUTO_CLIP_GAMES.find((g) => g.game === game) ?? null;
+  const buscado = nombreComparable(game);
+  return AUTO_CLIP_GAMES.find((g) => nombreComparable(g.game) === buscado) ?? null;
 }
 
 function defaultsFor(def: AutoClipGameDef): Record<string, boolean> {

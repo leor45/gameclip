@@ -29,6 +29,11 @@ Pasos pequeños y verificables. Una tarea a la vez; marcar al completar.
 - [x] 11. UI: bloque «Clips automáticos» en Ajustes → Grabación (interruptor general + desplegable por
       juego con sus casillas + aviso de requisitos: repeticiones de Fortnite).
 
+- [x] 12. Fix encontrado en el E2E de integración: el detector de juegos da el nombre del launcher
+      («Rocket League®», «VALORANT»), y con igualdad exacta el juego no se reconocía (sin detector y sin
+      clips). Ahora se compara sin ®/™/© ni mayúsculas, y los clips llevan el nombre real del juego
+      (misma carpeta y etiqueta en la biblioteca que sus clips manuales). Regresión en rojo primero.
+
 ## Tests unitarios (obligatorios)
 
 - [x] Normalizador de `autoClips`: valores por defecto, eventos desconocidos fuera, juegos nuevos.

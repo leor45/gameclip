@@ -71,7 +71,12 @@ export class AutoClipService {
 
   private reconcile(): void {
     const s = this.settings();
-    const deseados = new Set(this.running.filter((g) => autoClipsActiveFor(s, g)));
+    // Por el nombre del catálogo: el detector de juegos da el del launcher («VALORANT», «…®»).
+    const deseados = new Set(
+      this.running
+        .filter((g) => autoClipsActiveFor(s, g))
+        .map((g) => autoClipGame(g)!.game),
+    );
     for (const game of [...this.detectors.keys()]) if (!deseados.has(game)) this.stopDetector(game);
     for (const game of deseados) if (!this.detectors.has(game)) this.startDetector(game);
   }

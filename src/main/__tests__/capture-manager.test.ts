@@ -1739,6 +1739,30 @@ describe('CaptureManager (modos de buffer y detección de juegos)', () => {
       expect(existsSync(segmento(1))).toBe(false);
     });
 
+    it('regresión: el juego activo con el nombre del launcher («FORTNITE®») sigue siendo Fortnite', async () => {
+      let ahora = T0;
+      const media = mediaFalsa(60);
+      const manager = crear({ bufferMode: 'always' }, undefined, { media, now: () => ahora });
+      await manager.initialize();
+      await manager.setRunningGames([{ name: 'FORTNITE®', executable: FORTNITE.executable }]);
+      await manager.beginMatch('Fortnite');
+      expect(manager.matchRecordingActive()).toBe(true);
+      ahora = T0 + 60_000;
+      await manager.endMatch('Fortnite');
+      const guardados: ClipSavedInfo[] = [];
+      manager.on('clip-saved', (info: ClipSavedInfo) => guardados.push(info));
+      const files = await manager.saveMatchClips('Fortnite', [plan(T0 + 10_000, T0 + 20_000)]);
+      expect(files).toHaveLength(1);
+      // El clip va con el nombre real del juego, el mismo que sus clips manuales.
+      expect(guardados[0].game).toBe('FORTNITE®');
+
+      const replay = join(dir, 'salida', 'Replay 2.mp4');
+      writeFileSync(replay, 'replay');
+      obs.archivoReplay = replay;
+      expect(await manager.saveLiveClip(plan(ahora - 20_000, ahora - 5_000, 'Triple kill'))).not.toBeNull();
+      expect(guardados[1].game).toBe('FORTNITE®');
+    });
+
     it('al arrancar se vacía la carpeta de partidas de un cierre sucio', async () => {
       const carpeta = join(dir, 'salida', MATCH_DIR_NAME);
       mkdirSync(carpeta, { recursive: true });
