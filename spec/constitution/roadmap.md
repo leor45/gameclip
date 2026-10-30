@@ -1662,6 +1662,20 @@ overlay en un frame, la resolución de un clip— y las tres las tumbó el owner
 funcionó fue medir directamente: comparar la firma de los binarios. Cuando una explicación deje un
 dato sin encajar (aquí: que elevar a admin no cambiara nada), ese dato es la pista, no el ruido.
 
+## Audio mudo en Black Myth: Wukong (2026-10-29) — 🚧 en `fix/audio-lanzador-wukong`, sale con los clips automáticos
+
+Spec/plan: `spec/work/fix-audio-lanzador-wukong/`.
+
+- 🐞 **Los clips de Wukong salían sin el audio del juego** (desde la v0.9.8). El stub `b1.exe` sigue
+  vivo toda la sesión junto a `b1-Win64-Shipping.exe`, y el ejecutable pegajoso de D4-1 se quedaba
+  con el stub, que no tiene ventana ni audio. El detector ahora prefiere el binario real de Unreal
+  (`*-Win64-Shipping` / `*-WinGDK-Shipping`) y el pegajoso solo decide entre ejecutables del mismo
+  rango. Arregla también a Stellar Blade, DQ7R, 2XKO y The Outer Worlds si arrancan igual.
+
+**Verificado:** detector real con `tasklist` y el índice real del owner, con procesos falsos `b1.exe` →
+`b1-Win64-Shipping.exe`: hay relevo al Shipping con el stub vivo. **Pendiente:** un clip con el juego
+real que tenga audio en la pista del juego (lo prueba el owner).
+
 ## Bugs abiertos (pendientes de su propia rama `fix/`)
 
 ### 🐞 El perfil de juego se decide por proceso, no por ventana (menú de LoL)

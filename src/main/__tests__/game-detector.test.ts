@@ -307,6 +307,99 @@ describe('GameDetector — el juego cambia de ejecutable (D4-BUG-1)', () => {
   });
 });
 
+describe('GameDetector — stub vivo toda la sesión junto al binario real de Unreal (Wukong)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Black Myth: Wukong: `b1.exe` (stub de Steam, sin ventana ni audio) no se cierra nunca.
+  const index: GameIndex = { b1: 'Black Myth: Wukong', 'b1-win64-shipping': 'Black Myth: Wukong' };
+  const stub = { name: 'Black Myth: Wukong', executable: 'b1.exe' };
+  const real = { name: 'Black Myth: Wukong', executable: 'b1-win64-shipping.exe' };
+
+  function crear(procesosPorSondeo: string[][]) {
+    let i = 0;
+    const detector = new GameDetector({
+      listProcessNames: () => {
+        const lista = procesosPorSondeo[Math.min(i, procesosPorSondeo.length - 1)];
+        i++;
+        return Promise.resolve(lista);
+      },
+      intervalMs: 1000,
+      missesBeforeStop: 2,
+      index,
+    });
+    const emisiones: RunningGameMatch[][] = [];
+    detector.on('games-changed', (lista: RunningGameMatch[]) => emisiones.push(lista));
+    return { detector, emisiones };
+  }
+
+  it('regresión: conviviendo desde el primer sondeo, se elige el Shipping en cualquier orden', async () => {
+    for (const orden of [
+      ['b1.exe', 'b1-Win64-Shipping.exe'],
+      ['b1-Win64-Shipping.exe', 'b1.exe'],
+    ]) {
+      const { detector, emisiones } = crear([orden]);
+      detector.start();
+      await avanzar(0);
+      expect(emisiones).toEqual([[real]]);
+      detector.stop();
+    }
+  });
+
+  it('regresión: del stub sube al Shipping aunque el stub siga vivo, y no vuelve a bajar', async () => {
+    const { detector, emisiones } = crear([
+      ['b1.exe'],
+      ['b1.exe', 'b1-Win64-Shipping.exe'],
+      ['b1-Win64-Shipping.exe', 'b1.exe'],
+      ['B1.EXE', 'b1-win64-shipping.exe'],
+    ]);
+    detector.start();
+    await avanzar(0);
+    expect(emisiones).toEqual([[stub]]);
+
+    await avanzar(1000);
+    expect(emisiones).toEqual([[stub], [real]]);
+
+    await avanzar(1000);
+    await avanzar(1000);
+    expect(emisiones).toEqual([[stub], [real]]);
+    expect(detector.running).toEqual([real]);
+    detector.stop();
+  });
+
+  it('cerrado el Shipping con el stub vivo, vuelve al stub', async () => {
+    const { detector, emisiones } = crear([['b1.exe', 'b1-Win64-Shipping.exe'], ['b1.exe']]);
+    detector.start();
+    await avanzar(0);
+    await avanzar(1000);
+    expect(emisiones).toEqual([[real], [stub]]);
+    detector.stop();
+  });
+
+  it('también vale el sufijo de Game Pass (-WinGDK-Shipping)', async () => {
+    let llamadas = 0;
+    const detector = new GameDetector({
+      listProcessNames: () => {
+        llamadas++;
+        return Promise.resolve(['juego.exe', 'Juego-WinGDK-Shipping.exe']);
+      },
+      intervalMs: 1000,
+      index: { juego: 'Juego', 'juego-wingdk-shipping': 'Juego' },
+    });
+    const emisiones: RunningGameMatch[][] = [];
+    detector.on('games-changed', (lista: RunningGameMatch[]) => emisiones.push(lista));
+    detector.start();
+    await avanzar(0);
+    expect(llamadas).toBe(1);
+    expect(emisiones).toEqual([[{ name: 'Juego', executable: 'juego-wingdk-shipping.exe' }]]);
+    detector.stop();
+  });
+});
+
 describe('GameDetector — re-índice por novedad (unknown-executable)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
