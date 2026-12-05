@@ -866,6 +866,43 @@
   background: #3a3f4b;
 }
 
+/* ── Grabación: clips automáticos ──────────────────────────────────────────── */
+
+/* Un desplegable por juego, como el índice de Desarrollo: plegado no ocupa más que una línea. */
+.autoclips-juegos {
+  display: grid;
+  gap: 8px;
+}
+
+.autoclips-juego > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--paper);
+  font-size: 14px;
+}
+
+.autoclips-juego > summary:hover {
+  color: var(--sello);
+}
+
+.autoclips-juego > summary small {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.autoclips-juego[open] > summary {
+  margin-bottom: 8px;
+}
+
+.autoclips-eventos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 16px;
+  margin: 8px 0 4px 34px;
+}
+
 /* ── Desarrollo: índice de detección ───────────────────────────────────────── */
 
 .deteccion-detalle > summary {

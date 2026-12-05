@@ -682,6 +682,50 @@ export function buildOutputs(osn: OsnOutputFactories, cfg: OutputsConfig): Pipel
   return { recording, bufferHost, replayBuffer, encoders: [bufferEncoder, recordingEncoder] };
 }
 
+/** Tipo con el que se reetiquetan las señales de la salida «partida» (ver `buildMatchOutput`). */
+export const MATCH_SIGNAL_TYPE = 'match-recording';
+
+/** Nombre de archivo de los segmentos de partida: prefijo de temporal, que la biblioteca ignora. */
+export const MATCH_FILE_FORMAT = '.gameclip-partida %CCYY-%MM-%DD %hh-%mm-%ss';
+
+export interface MatchOutputConfig {
+  encoderId: string;
+  encoderSettings: Record<string, string | number>;
+  context: OsnVideoContext;
+  mixer: number;
+  onSignal: (signal: OutputSignal) => void;
+}
+
+/**
+ * Salida «partida» de los clips automáticos (Fortnite, Valorant): graba la partida a un temporal para
+ * recortar los clips cuando el juego publica sus eventos, al terminar.
+ *
+ * - **Encoder propio** (`gameclip-venc-match`), por lo mismo que la grabación: si compartiera uno ya
+ *   en marcha, arrancaría a mitad de GOP (`fix/grabacion-espera-keyframe`).
+ * - Mismo contexto de vídeo y mismo mixer que las otras dos: no hay fuentes nuevas, así que el reparto
+ *   de pistas de audio no cambia.
+ * - Sus señales se **reetiquetan** a `MATCH_SIGNAL_TYPE`: osn las entrega con tipo `recording`, igual
+ *   que las de la grabación real, y una espera de una no puede resolverse con la señal de la otra.
+ */
+export function buildMatchOutput(
+  osn: Pick<OsnModule, 'VideoEncoderFactory' | 'AdvancedRecordingFactory'>,
+  cfg: MatchOutputConfig,
+): { recording: OsnAdvancedRecording; encoder: OsnEncoder } {
+  const encoder = osn.VideoEncoderFactory.create(cfg.encoderId, 'gameclip-venc-match', cfg.encoderSettings);
+  const rec = osn.AdvancedRecordingFactory.create();
+  rec.format = 'mp4';
+  rec.fileFormat = MATCH_FILE_FORMAT;
+  rec.video = cfg.context;
+  rec.videoEncoder = encoder;
+  rec.mixer = cfg.mixer;
+  rec.rescaling = false;
+  rec.useStreamEncoders = false;
+  rec.overwrite = false;
+  rec.noSpace = false;
+  rec.signalHandler = (s) => cfg.onSignal({ ...s, type: MATCH_SIGNAL_TYPE });
+  return { recording: rec, encoder };
+}
+
 /**
  * Wrapper de obs-studio-node: init falible, escena de captura (juego + monitor + audio),
  * grabación manual y buffer de repetición. Emite 'signal' con cada señal de salida.
@@ -704,6 +748,11 @@ export class ObsCapture extends EventEmitter {
   private bufferHost: OsnAdvancedRecording | null = null;
   private replayBuffer: OsnAdvancedReplayBuffer | null = null;
   private encoders: OsnEncoder[] = [];
+  /** Salida «partida» (clips automáticos): se crea la primera vez que hace falta (`buildMatchOutput`). */
+  private matchRecording: OsnAdvancedRecording | null = null;
+  private matchEncoder: OsnEncoder | null = null;
+  /** Lo que la salida «partida» necesita del pipeline vigente para crearse bajo demanda. */
+  private matchConfig: Omit<MatchOutputConfig, 'onSignal' | 'context'> | null = null;
   private outputChannels: number[] = [];
   /** Fuente de audio del juego (modo apps), religable en caliente al cambiar el juego. */
   private gameAudioSource: OsnInput | null = null;
@@ -880,9 +929,11 @@ export class ObsCapture extends EventEmitter {
     // Salidas advanced: cada una con su encoder de vídeo; las pistas de audio (bitmask mixer) sí
     // son comunes.
     const encoderId = this.pickEncoder(settings.encoderId);
+    const encoderSettings = encoderRateControlSettings(encoderId, settings.quality, settings.bitrateMbps);
+    this.matchConfig = { encoderId, encoderSettings, mixer };
     const outputs = buildOutputs(osn, {
       encoderId,
-      encoderSettings: encoderRateControlSettings(encoderId, settings.quality, settings.bitrateMbps),
+      encoderSettings,
       context,
       outputDir,
       mixer,
@@ -932,6 +983,36 @@ export class ObsCapture extends EventEmitter {
     return rec.lastFile();
   }
 
+  /** Arranca un segmento de la grabación de partida en `dir` (ver `buildMatchOutput`). */
+  startMatchRecording(dir: string): Promise<void> {
+    const osn = this.mustOsn();
+    if (!this.context || !this.matchConfig) throw new Error('No hay pipeline de grabación construido.');
+    if (!this.matchRecording) {
+      const out = buildMatchOutput(osn, {
+        ...this.matchConfig,
+        context: this.context,
+        onSignal: (s) => this.emit('signal', s),
+      });
+      this.matchRecording = out.recording;
+      this.matchEncoder = out.encoder;
+    }
+    const rec = this.matchRecording;
+    rec.path = dir;
+    const done = this.waitForSignal(MATCH_SIGNAL_TYPE, ['start'], ['stop']);
+    rec.start();
+    return done.then(() => undefined);
+  }
+
+  /** Cierra el segmento en curso y devuelve su archivo. */
+  async stopMatchRecording(): Promise<string> {
+    const rec = this.matchRecording;
+    if (!rec) throw new Error('No hay grabación de partida.');
+    const done = this.waitForSignal(MATCH_SIGNAL_TYPE, ['wrote', 'stop'], ['writing_error']);
+    rec.stop();
+    await done;
+    return rec.lastFile();
+  }
+
   teardownPipeline(): void {
     const osn = this.osn;
     if (!osn) return;
@@ -939,7 +1020,9 @@ export class ObsCapture extends EventEmitter {
       if (this.replayBuffer) osn.AdvancedReplayBufferFactory.destroy(this.replayBuffer);
       if (this.recording) osn.AdvancedRecordingFactory.destroy(this.recording);
       if (this.bufferHost) osn.AdvancedRecordingFactory.destroy(this.bufferHost);
+      if (this.matchRecording) osn.AdvancedRecordingFactory.destroy(this.matchRecording);
       for (const enc of this.encoders) enc.release();
+      this.matchEncoder?.release();
       for (const channel of this.outputChannels) osn.Global.setOutputSource(channel, null);
       for (const filter of this.micFilters) {
         this.micSource?.removeFilter(filter);
@@ -964,6 +1047,9 @@ export class ObsCapture extends EventEmitter {
     this.recording = null;
     this.bufferHost = null;
     this.encoders = [];
+    this.matchRecording = null;
+    this.matchEncoder = null;
+    this.matchConfig = null;
     this.outputChannels = [];
     this.sceneItems = [];
     this.sceneSource = null;

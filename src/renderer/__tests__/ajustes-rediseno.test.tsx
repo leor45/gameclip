@@ -118,6 +118,10 @@ describe('Ajustes — iconos en listas y mezcla', () => {
       audioMode: 'apps',
     });
     const user = await irAAjustes();
+    // Se entra por Grabación, que sí pinta iconos de juego (los de los clips automáticos): lo que
+    // se comprueba es que la página de Audio no los pida.
+    await waitFor(() => expect(mock().icons.forGame).toHaveBeenCalled());
+    mock().icons.forGame.mockClear();
     await user.click(screen.getByRole('link', { name: 'Audio' }));
     const juego = await screen.findByLabelText('Audio del juego');
 
@@ -134,6 +138,10 @@ describe('Ajustes — iconos en listas y mezcla', () => {
 
   it('en modo escritorio, «Audio del escritorio» lleva el monitor y «Micrófono» el micro', async () => {
     const user = await irAAjustes();
+    // Se entra por Grabación, que sí pinta iconos de juego (los de los clips automáticos): lo que
+    // se comprueba es que la página de Audio no los pida.
+    await waitFor(() => expect(mock().icons.forGame).toHaveBeenCalled());
+    mock().icons.forGame.mockClear();
     await user.click(screen.getByRole('link', { name: 'Audio' }));
     await user.click(await screen.findByLabelText('Todo el escritorio'));
 

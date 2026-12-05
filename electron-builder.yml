@@ -71,6 +71,8 @@ extraResources:
   #                             evita enumerarlas y que el empaquetado se desincronice del build:
   #                             olvidar una rompe SOLO el portable (en dev resuelve por process.cwd())
   #                             y no degrada a «—», mata el proceso y se van TODAS las de hardware.
+  #   - gc-fortnite-replay.exe : lee las repeticiones de Fortnite para los clips automáticos
+  #                             (scripts/build-fortnite-replay.ps1; .NET 10 autocontenido).
   #
   # Todos quedan en resources/ del portable (process.resourcesPath), con su nombre de siempre.
   - from: resources
@@ -80,6 +82,7 @@ extraResources:
       - gc-controller-listen.exe
       - gc-perf-sensors.exe
       - gc-perf-sensors.exe.config
+      - gc-fortnite-replay.exe
       - '*.dll'
   # PresentMon (Intel, MIT): FPS reales del juego por ETW para el overlay de rendimiento.
   - from: resources/gc-presentmon.exe

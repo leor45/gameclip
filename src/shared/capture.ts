@@ -2,6 +2,8 @@
 
 import type { CustomGame, ExcludedGame } from './games';
 import { exeKey, normalizeExcludedGames } from './games';
+import type { AutoClipSettings } from './game-events';
+import { DEFAULT_AUTO_CLIPS, normalizeAutoClips } from './game-events';
 import type { PerfOverlayConfig } from './perf';
 import { DEFAULT_PERF_OVERLAY, normalizePerfOverlay } from './perf';
 
@@ -217,6 +219,8 @@ export interface CaptureSettings {
   aspectRatio: AspectRatioMode;
   /** Aceleración por hardware de la app (aplicada antes de ready; requiere reinicio). */
   hardwareAcceleration: boolean;
+  /** Clips automáticos por eventos de juego (kills, victorias…), por juego y evento. */
+  autoClips: AutoClipSettings;
 }
 
 export interface EncoderInfo {
@@ -300,6 +304,7 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   recordingBuffer: 'memory',
   aspectRatio: 'game',
   hardwareAcceleration: true,
+  autoClips: DEFAULT_AUTO_CLIPS,
 };
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -629,5 +634,6 @@ export function normalizeCaptureSettings(input: unknown): CaptureSettings {
       d.aspectRatio,
     ),
     hardwareAcceleration: bool(raw.hardwareAcceleration, d.hardwareAcceleration),
+    autoClips: normalizeAutoClips(raw.autoClips),
   };
 }

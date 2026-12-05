@@ -82,3 +82,16 @@ Código fuente:
   https://github.com/GameTechDev/PresentMon
 Texto de la licencia:
   https://github.com/GameTechDev/PresentMon/blob/main/LICENSE.txt
+
+--------------------------------------------------------------------------------
+FortniteReplayReader, Unreal.Core, Unreal.Encryption (Shiqan) y el runtime de .NET (Microsoft)
+--------------------------------------------------------------------------------
+Licencia: MIT (las dos).
+Van compiladas dentro de gc-fortnite-replay.exe (helper propio, GPL-3.0 como el
+resto del repo, publicado autocontenido) para leer las repeticiones de Fortnite
+en los clips automáticos.
+Código fuente:
+  https://github.com/Shiqan/FortniteReplayDecompressor
+  https://github.com/dotnet/runtime
+Texto de la licencia:
+  https://opensource.org/licenses/MIT

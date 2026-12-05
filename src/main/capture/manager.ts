@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type {
   AudioDeviceInfo,
   CaptureProfile,
@@ -16,7 +17,13 @@ import {
 } from '@shared/capture';
 import { KNOWN_GAME_PROCESSES, exeKey } from '@shared/games';
 import type { RunningGameMatch } from '@shared/games';
+import { autoClipGame } from '@shared/game-events';
 import type { ClipSource } from '@shared/library';
+import { TEMP_FILE_PREFIX } from '@shared/library';
+import { cutSegment, probeDurationSec } from '../export/cut';
+import { defaultSpawn } from '../export/spawn';
+import type { ClipPlan } from '../game-events/engine';
+import { locateCut, locateInReplay, type RecordedSegment, type SegmentCut } from '../game-events/segments';
 import { HapticMuteListener, createHapticMuteListener } from './app-audio-mute';
 import { ControllerCaptureListener, createControllerCaptureListener } from './controller-capture';
 import { ObsCapture } from './obs';
@@ -56,6 +63,39 @@ export const NOTHING_TO_CAPTURE =
  */
 export const AIM_RETRY_INTERVAL_MS = 5000;
 export const AIM_RETRY_MAX = 24;
+
+/** Carpeta de trabajo de los clips automáticos, dentro de la de clips (la biblioteca no la escanea). */
+export const MATCH_DIR_NAME = `${TEMP_FILE_PREFIX}partidas`;
+
+/**
+ * Cuánto se guarda una partida terminada esperando sus eventos. Valorant reintenta el detalle hasta
+ * 15 × 20 s; pasado esto los segmentos se borran sin clips.
+ */
+export const MATCH_EVENTS_TIMEOUT_MS = 15 * 60_000;
+
+/** Recorte y sondeo de vídeo de los clips automáticos (ffmpeg), inyectables para los tests. */
+export interface ClipMedia {
+  probeDurationSec(file: string): Promise<number | null>;
+  cut(cut: SegmentCut, output: string): Promise<boolean>;
+}
+
+export function ffmpegClipMedia(ffmpegPath: string): ClipMedia {
+  return {
+    probeDurationSec: (file) => probeDurationSec(defaultSpawn, ffmpegPath, file),
+    cut: (c, output) => cutSegment(defaultSpawn, ffmpegPath, c.file, c.startSec, c.durationSec, output),
+  };
+}
+
+/** Partida grabándose (o recién terminada) para los clips automáticos. */
+interface MatchRecordingState {
+  /** Juego del catálogo de clips automáticos. */
+  game: string;
+  /** Nombre del juego tal como lo da el detector («FORTNITE®»): el de la carpeta y la biblioteca. */
+  displayName: string;
+  segments: RecordedSegment[];
+  /** Inicio del segmento en curso; null = no se está grabando ahora mismo. */
+  segmentStart: number | null;
+}
 
 export interface CaptureEnvironment {
   /** Carpeta de datos para libobs (config interna). */
@@ -110,6 +150,9 @@ export interface CaptureBackend {
   saveReplay(): Promise<string>;
   startRecording(): Promise<void>;
   stopRecording(): Promise<string>;
+  /** Segmento de la grabación de partida (clips automáticos), en su salida propia. */
+  startMatchRecording(dir: string): Promise<void>;
+  stopMatchRecording(): Promise<string>;
   /** Pistas nombradas del pipeline vigente (layout por rol), o null si no aplica el remux. */
   namedTracks(): { index: number; name: string }[] | null;
   shutdown(): void;
@@ -157,6 +200,10 @@ export class CaptureManager extends EventEmitter {
    * comportamiento de siempre— y nunca «se coló en un clip del usuario».
    */
   private overlayProtected = true;
+  /** Partida en curso de los clips automáticos (Fortnite, Valorant). */
+  private match: MatchRecordingState | null = null;
+  /** Partidas terminadas que esperan sus eventos (con su caducidad). */
+  private pendingMatches: { state: MatchRecordingState; expiry: ReturnType<typeof setTimeout> }[] = [];
 
   constructor(
     private readonly store: SettingsStore,
@@ -166,6 +213,8 @@ export class CaptureManager extends EventEmitter {
     private readonly remuxFn: typeof remuxAudioTrackNames = remuxAudioTrackNames,
     private readonly hapticListener: HapticMuteListener = createHapticMuteListener(),
     private readonly controllerListener: ControllerCaptureListener = createControllerCaptureListener(),
+    private readonly media: ClipMedia = ffmpegClipMedia(ffmpegPath),
+    private readonly now: () => number = Date.now,
   ) {
     super();
   }
@@ -212,16 +261,21 @@ export class CaptureManager extends EventEmitter {
    * cambiar (foco o hotkey) sin reconstruir el pipeline —y reconstruirlo vaciaría el buffer de
    * repetición—, así que la carpeta que libobs conoce puede estar vencida al guardar.
    */
-  private async finishSavedClip(file: string, gameName: string | null): Promise<string> {
+  private async finishSavedClip(
+    file: string,
+    gameName: string | null,
+    naming: { label?: string; date?: Date } = {},
+  ): Promise<string> {
     await this.applyTrackNames(file);
     return relocateSavedFile(
       file,
       targetPathFor({
         outputDir: this.outputDir(),
         gameName,
-        date: new Date(),
+        date: naming.date ?? new Date(),
         kind: 'video',
         extension: 'mp4',
+        label: naming.label,
       }),
     );
   }
@@ -273,6 +327,7 @@ export class CaptureManager extends EventEmitter {
         next = this.runningGames[(idx + 1) % this.runningGames.length];
       }
       await this.applyActiveGame(next);
+      await this.syncMatchSegment();
     });
     return this.getStatus();
   }
@@ -292,6 +347,8 @@ export class CaptureManager extends EventEmitter {
 
   /** Init completa: si libobs falla, el estado queda 'unavailable' y la app sigue. */
   async initialize(): Promise<void> {
+    // Una partida a medias de la sesión anterior (cierre sucio) ya no tiene a quién servir.
+    this.clearMatchDir();
     try {
       this.obs.init({ dataPath: this.env.obsDataPath, appVersion: this.env.appVersion });
       await this.rebuildPipeline();
@@ -325,6 +382,8 @@ export class CaptureManager extends EventEmitter {
         // Solo cambió si el búfer debe correr (modo de grabación, bufferMode): se alinea sin
         // reconstruir. Grabando no se toca; al parar, settleAfterRecording reconcilia igual.
         await this.queueTask(async () => {
+          // El modo de grabación decide también si puede haber partida (modo off = ninguna salida).
+          await this.syncMatchSegment();
           if (this.status.state === 'recording') return;
           await this.reconcileBuffer();
           this.setStatus({ state: this.bufferRunning ? 'buffering' : 'idle', error: null });
@@ -401,6 +460,8 @@ export class CaptureManager extends EventEmitter {
         ? games.find((g) => g.name === this.activeGame!.name)!
         : (games[0] ?? null);
       await this.applyActiveGame(next);
+      // El juego de la partida pudo dejar de ser el activo (o de correr): la partida sigue o se corta.
+      await this.syncMatchSegment();
     });
   }
 
@@ -673,8 +734,244 @@ export class CaptureManager extends EventEmitter {
     }
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Clips automáticos
+  //
+  // Reglas (spec/work/feature-eventos-auto-clip/plan.md, «Invariantes de grabación»): todo lo que toca
+  // libobs pasa por la cola; la partida nunca cambia `status.state` ni `bufferRunning`; un fallo suyo
+  // se registra y deja la partida sin clips, sin tocar el búfer ni la grabación manual. El recorte con
+  // ffmpeg va FUERA de la cola: es trabajo sobre archivos ya cerrados y no debe retrasar los atajos.
+
+  /** Carpeta de trabajo de la partida (temporales; la biblioteca no la escanea). */
+  matchDir(): string {
+    return join(this.outputDir(), MATCH_DIR_NAME);
+  }
+
+  /** ¿Hay un segmento de partida grabándose ahora mismo? */
+  matchRecordingActive(): boolean {
+    return this.match?.segmentStart != null;
+  }
+
+  /** Empieza una partida de un juego post-partida: se graba a un temporal mientras dure. */
+  async beginMatch(game: string): Promise<void> {
+    await this.queueTask(async () => {
+      if (this.match) await this.closeMatch();
+      // El nombre real del juego activo, si es este: con él se etiquetan los clips, como los manuales.
+      const activo = this.activeGame?.name;
+      const displayName = activo && this.isActiveAutoClipGame(game) ? activo : game;
+      this.match = { game, displayName, segments: [], segmentStart: null };
+      await this.syncMatchSegment();
+    });
+  }
+
+  /** Termina la partida: se cierra la grabación y se guarda hasta que lleguen sus eventos. */
+  async endMatch(game: string): Promise<void> {
+    await this.queueTask(async () => {
+      if (this.match?.game !== game) return;
+      await this.closeMatch();
+    });
+  }
+
+  /**
+   * Corta los clips de la última partida terminada de `game` y borra su grabación. Devuelve los clips
+   * guardados. Sin planes (o sin partida grabada) solo libera los temporales.
+   */
+  async saveMatchClips(game: string, plans: readonly ClipPlan[]): Promise<string[]> {
+    let state: MatchRecordingState | null = null;
+    await this.queueTask(async () => {
+      const i = this.pendingMatches.findIndex((p) => p.state.game === game);
+      if (i < 0) return;
+      const [pending] = this.pendingMatches.splice(i, 1);
+      clearTimeout(pending.expiry);
+      state = pending.state;
+    });
+    const match = state as MatchRecordingState | null;
+    if (!match) return [];
+    const saved: string[] = [];
+    try {
+      for (const [i, plan] of plans.entries()) {
+        const cut = locateCut(plan, match.segments);
+        if (!cut) continue;
+        const file = await this.cutToLibrary(
+          cut,
+          plan,
+          match.displayName,
+          `${TEMP_FILE_PREFIX}corte-${this.now()}-${i}.mp4`,
+        );
+        if (file) saved.push(file);
+      }
+    } finally {
+      this.deleteSegments(match.segments);
+    }
+    return saved;
+  }
+
+  /**
+   * Clip en vivo (LoL): guarda el búfer de repetición y recorta de él el tramo del plan. Sin búfer
+   * corriendo (modo off, o grabación manual, que lo pausa) no guarda nada, igual que el atajo de
+   * replay en ese caso.
+   */
+  async saveLiveClip(plan: ClipPlan): Promise<string | null> {
+    let raw: string | null = null;
+    let savedAt = 0;
+    let gameName = plan.game;
+    await this.queueTask(async () => {
+      if (this.getSettings().recordingMode === 'off' || !this.bufferRunning) return;
+      if (!this.isActiveAutoClipGame(plan.game)) return;
+      gameName = this.activeGame!.name;
+      try {
+        const file = await this.obs.saveReplay();
+        savedAt = this.now();
+        // Fuera de la carpeta de clips YA: si la biblioteca escaneara ahora, no lo tomaría por un clip.
+        mkdirSync(this.matchDir(), { recursive: true });
+        raw = join(this.matchDir(), `${TEMP_FILE_PREFIX}replay-${savedAt}.mp4`);
+        renameSync(file, raw);
+      } catch (err) {
+        console.error('[auto-clips] no se pudo guardar el búfer para un clip en vivo:', err);
+        raw = null;
+      }
+    });
+    const source = raw as string | null;
+    if (!source) return null;
+    try {
+      const dur = await this.media.probeDurationSec(source);
+      const cut = dur ? locateInReplay(plan, source, savedAt, dur) : null;
+      if (!cut) return null;
+      return await this.cutToLibrary(cut, plan, gameName, `${TEMP_FILE_PREFIX}corte-${savedAt}.mp4`);
+    } finally {
+      this.deleteFiles([source]);
+    }
+  }
+
+  /** Antes de salir: cierra el segmento en curso y tira las partidas sin procesar. */
+  async discardMatches(): Promise<void> {
+    await this.queueTask(async () => {
+      await this.stopMatchSegment();
+      const all = [...(this.match ? [this.match] : []), ...this.pendingMatches.map((p) => p.state)];
+      for (const p of this.pendingMatches) clearTimeout(p.expiry);
+      this.pendingMatches = [];
+      this.match = null;
+      for (const m of all) this.deleteSegments(m.segments);
+      this.syncOverlayProtection();
+    });
+  }
+
+  /** Recorta, nombra con el evento y lleva el clip a la carpeta del juego. Null si el corte falla. */
+  private async cutToLibrary(
+    cut: SegmentCut,
+    plan: ClipPlan,
+    gameName: string,
+    tempName: string,
+  ): Promise<string | null> {
+    const out = join(this.matchDir(), tempName);
+    if (!(await this.media.cut(cut, out))) {
+      this.deleteFiles([out]);
+      return null;
+    }
+    const file = await this.finishSavedClip(out, gameName, { label: plan.label, date: new Date(plan.start) });
+    this.setStatus({ lastClipPath: file });
+    this.emitClipSaved(file, 'replay', gameName);
+    return file;
+  }
+
+  /** Cierra la partida en curso y la deja esperando sus eventos. Llamar dentro de la cola. */
+  private async closeMatch(): Promise<void> {
+    const m = this.match;
+    if (!m) return;
+    await this.stopMatchSegment();
+    this.match = null;
+    const expiry = setTimeout(() => {
+      const i = this.pendingMatches.findIndex((p) => p.state === m);
+      if (i >= 0) this.pendingMatches.splice(i, 1);
+      this.deleteSegments(m.segments);
+    }, MATCH_EVENTS_TIMEOUT_MS);
+    expiry.unref?.();
+    this.pendingMatches.push({ state: m, expiry });
+  }
+
+  /** ¿Puede grabarse la partida ahora? Solo con el juego activo en perfil de juego y salidas permitidas. */
+  private canRecordMatch(game: string): boolean {
+    return (
+      this.obs.isInitialized &&
+      this.getSettings().recordingMode !== 'off' &&
+      this.builtProfile === 'game' &&
+      !this.pendingRebuild &&
+      this.isActiveAutoClipGame(game)
+    );
+  }
+
+  /** ¿El juego activo es este juego del catálogo? (el nombre del detector puede llevar ® o ™). */
+  private isActiveAutoClipGame(game: string): boolean {
+    return autoClipGame(this.activeGame?.name)?.game === game;
+  }
+
+  /** Arranca o corta el segmento según toque. Idempotente; nunca lanza. Llamar dentro de la cola. */
+  private async syncMatchSegment(): Promise<void> {
+    const m = this.match;
+    if (!m) return;
+    const debe = this.canRecordMatch(m.game);
+    if (debe && m.segmentStart === null) await this.startMatchSegment();
+    else if (!debe && m.segmentStart !== null) await this.stopMatchSegment();
+  }
+
+  private async startMatchSegment(): Promise<void> {
+    const m = this.match;
+    if (!m || m.segmentStart !== null) return;
+    try {
+      mkdirSync(this.matchDir(), { recursive: true });
+      this.syncOverlayProtection(true); // proteger antes de que la salida arranque
+      await this.obs.startMatchRecording(this.matchDir());
+      m.segmentStart = this.now();
+    } catch (err) {
+      console.error('[auto-clips] no se pudo grabar la partida:', err);
+      m.segmentStart = null;
+    }
+    this.syncOverlayProtection();
+  }
+
+  /** Cierra el segmento en curso (si lo hay) y lo apunta. Nunca lanza. */
+  private async stopMatchSegment(): Promise<void> {
+    const m = this.match;
+    if (!m || m.segmentStart === null) return;
+    const start = m.segmentStart;
+    try {
+      const file = await this.obs.stopMatchRecording();
+      m.segments.push({ file, start, end: this.now() });
+    } catch (err) {
+      console.error('[auto-clips] el segmento de partida no se cerró bien:', err);
+    }
+    m.segmentStart = null;
+    this.syncOverlayProtection();
+  }
+
+  private deleteSegments(segments: readonly RecordedSegment[]): void {
+    this.deleteFiles(segments.map((s) => s.file));
+  }
+
+  private deleteFiles(files: readonly string[]): void {
+    for (const f of files) {
+      try {
+        rmSync(f, { force: true });
+      } catch {
+        // best-effort: lo que quede lo barre el arranque siguiente
+      }
+    }
+  }
+
+  /** Vacía la carpeta de trabajo (restos de un cierre sucio). Solo contiene temporales nuestros. */
+  private clearMatchDir(): void {
+    try {
+      rmSync(this.matchDir(), { recursive: true, force: true });
+    } catch {
+      // best-effort
+    }
+  }
+
   shutdown(): void {
     this.stopAimRetries();
+    for (const p of this.pendingMatches) clearTimeout(p.expiry);
+    this.pendingMatches = [];
+    this.match = null;
     this.obs.shutdown();
     this.hapticListener.stop();
     this.controllerListener.stop();
@@ -731,7 +1028,8 @@ export class CaptureManager extends EventEmitter {
    */
   private syncOverlayProtection(capturandoForzado?: boolean): void {
     const capturando =
-      capturandoForzado ?? (this.bufferRunning || this.status.state === 'recording');
+      capturandoForzado ??
+      (this.bufferRunning || this.status.state === 'recording' || this.match?.segmentStart != null);
     const proteger = needsContentProtection(this.builtProfile ?? 'none', capturando);
     if (proteger === this.overlayProtected) return;
     this.overlayProtected = proteger;
@@ -775,6 +1073,9 @@ export class CaptureManager extends EventEmitter {
     const outputDir = this.outputDir();
     mkdirSync(outputDir, { recursive: true });
     const screen = this.resolveTargetDisplay(settings);
+    // buildPipeline destruye TODAS las salidas en su primera línea: el segmento de partida se cierra
+    // antes, entero (`wrote` incluido), y si sigue tocando grabar se abre otro al final.
+    await this.stopMatchSegment();
     // ANTES de construir: buildPipeline destruye las salidas anteriores en su primera línea, así que
     // si lanza a mitad ya no hay buffer aunque esta marca dijera que sí.
     this.bufferRunning = false;
@@ -803,6 +1104,7 @@ export class CaptureManager extends EventEmitter {
     // quedarse sin buffer, que desprotege).
     this.syncOverlayProtection();
     this.startAimRetries();
+    await this.syncMatchSegment();
   }
 
   /**

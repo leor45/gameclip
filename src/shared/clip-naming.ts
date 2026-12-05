@@ -76,18 +76,38 @@ export function clipTimestamp(date: Date): string {
 
 /**
  * Nombre completo del archivo. Las capturas llevan `Screenshot` entre la base y la marca de tiempo:
- * `ARC Raiders Screenshot 2025.12.22 - 20.47.50.78.png`.
+ * `ARC Raiders Screenshot 2025.12.22 - 20.47.50.78.png`. Un clip automático lleva su evento en el
+ * mismo sitio: `Valorant Ace 2026.10.13 - 21.40.05.12.mp4`.
  */
 export function clipFileName(opts: {
   gameName: string | null;
   date: Date;
   kind: ClipKind;
   extension: string;
+  /** Etiqueta entre la base y la marca (el evento de un clip automático). */
+  label?: string;
 }): string {
   const base = clipBaseName(opts.gameName);
   const marca = clipTimestamp(opts.date);
-  const cuerpo = opts.kind === 'screenshot' ? `${base} Screenshot ${marca}` : `${base} ${marca}`;
+  const etiqueta = opts.label ? cleanLabel(opts.label) : '';
+  const cuerpo =
+    opts.kind === 'screenshot'
+      ? `${base} Screenshot ${marca}`
+      : etiqueta
+        ? `${base} ${etiqueta} ${marca}`
+        : `${base} ${marca}`;
   return `${cuerpo}.${opts.extension.replace(/^\./, '')}`;
+}
+
+/** Saneado de una etiqueta para el nombre de archivo (mismas reglas que la base, sin desviar). */
+function cleanLabel(label: string): string {
+  return label
+    .replace(SIMBOLOS_DE_MARCA, '')
+    .replace(INVALID_CHARS, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .replace(/[. ]+$/, '');
 }
 
 /** Segmentos de carpeta (relativos a la carpeta de clips) donde va el archivo. */

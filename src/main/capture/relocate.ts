@@ -16,6 +16,7 @@ export function targetPathFor(opts: {
   date: Date;
   kind: ClipKind;
   extension: string;
+  label?: string;
 }): string {
   const carpeta = join(opts.outputDir, ...clipFolderSegments(opts.gameName, opts.kind));
   return join(
@@ -25,6 +26,7 @@ export function targetPathFor(opts: {
       date: opts.date,
       kind: opts.kind,
       extension: opts.extension,
+      label: opts.label,
     }),
   );
 }

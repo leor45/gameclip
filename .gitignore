@@ -14,6 +14,7 @@ resources/gc-app-audio-mute.exe
 resources/gc-controller-listen.exe
 resources/gc-perf-sensors.exe
 resources/gc-presentmon.exe
+resources/gc-fortnite-replay.exe
 # Las DLLs de resources/ son TODAS dependencias de gc-perf-sensors bajadas del NuGet (LHM 0.9.6 trae
 # un cierre de 10, no la sola LibreHardwareMonitorLib de la 0.9.4), y el .config lleva sus binding
 # redirects. Por patrón y no una a una: enumerarlas se desincroniza con el script en cuanto cambie
@@ -27,6 +28,11 @@ build/gameinput-sdk/
 
 # Librerías del NuGet para compilar gc-perf-sensors. Las baja scripts/build-perf-sensors.ps1.
 build/perf-sensors-sdk/
+
+# Salida intermedia de gc-fortnite-replay (dotnet publish). La deja scripts/build-fortnite-replay.ps1.
+build/fortnite-replay-publish/
+native/gc-fortnite-replay/bin/
+native/gc-fortnite-replay/obj/
 
 # Datos locales
 *.sqlite

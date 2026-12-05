@@ -1087,6 +1087,22 @@ inexistente. Verificado con el juego real: el clip muestra el juego, sin nada de
 
 ## Verificación pendiente (no es un bug: es que no se pudo probar)
 
+### 🔍 Clips automáticos de LoL y Valorant contra el juego real
+
+Ni LoL ni Valorant están instalados en la máquina del owner. Los detectores están validados con datos
+reales publicados (el ejemplo oficial de Riot para LoL; dos `match-details` reales para Valorant) y con
+servidores falsos, pero **no contra una partida**. Quedan para que los usuarios los prueben y reporten
+tras la release. Puntos a vigilar: el formato de las líneas de `ShooterGame.log` (patrones tomados del
+grabador de Medal), el anclaje de tiempo de Valorant (mediana de los finales de ronda del log) y el
+certificado de `127.0.0.1:2999`. TFT corre sobre el cliente de LoL y expone la misma API: sirve para
+una prueba parcial en esta máquina. En Fortnite falta ver una repetición **en vivo** (todas las del
+PC estaban completas) y medir el desfase real de los clips en una partida.
+
+### 🔍 Test inestable: `IconService — un recorrido de carpeta vacío no se recuerda`
+
+Falló una vez en la suite completa (2026-10-13) y pasa solo y en la siguiente vuelta. Usa disco real
+y topes de tiempo del buscador de rutas; no lo toca `feature/eventos-auto-clip`.
+
 ### 🔍 Detección de juegos de EA, Battle.net y Xbox
 
 Las fuentes del índice para esos tres launchers (`src/main/games/sources/`) están **escritas y
@@ -1585,6 +1601,31 @@ Maqueta: https://claude.ai/artifact/4wraWefCYqivnXti8XFYok
 - [x] Cabeceras en su columna (icono por rol, nombre, volumen 0–200 % visible, quitar/restaurar) y barra
       de herramientas con iconos dibujados, como la maqueta aprobada del rediseño.
 
+## Clips automáticos por eventos de juego (2026-10-13) — 🚧 en `feature/eventos-auto-clip`, pendiente de aprobación
+
+Spec/plan: `spec/work/feature-eventos-auto-clip/`. Las fuentes de datos salen de un análisis estático
+del grabador de Medal (descompilado en una carpeta temporal, ya borrada; no se copió código).
+
+- [x] **Ajustes → Grabación → «Clips automáticos»**: interruptor general y un desplegable por juego con
+      una casilla por evento (Fortnite 5, Valorant 12, LoL 9). Ajuste `autoClips` normalizado.
+- [x] **LoL (en vivo)**: API oficial Live Client Data (`127.0.0.1:2999`) cada 500 ms; el clip se
+      recorta del búfer de repetición. Validado contra el ejemplo oficial de Riot.
+- [x] **Valorant (post-partida)**: `ShooterGame.log` (inicio, rondas, fin) + `match-details` con los
+      tokens del cliente local de Riot. Kill, 2K–4K, Ace, cuchillo, clutch, Spike, victoria, muerte y
+      asistencia. Validado con dos partidas reales publicadas (competitivo y Spike Rush).
+- [x] **Fortnite (post-partida)**: repeticiones de `Demos` + helper `gc-fortnite-replay.exe`
+      (.NET 10 autocontenido, FortniteReplayReader MIT, 11,5 MB). Validado con las 100 repeticiones
+      del PC del owner: jugador identificado en 100/100.
+- [x] **Grabación de partida**: tercera salida de libobs con encoder propio, a un temporal, en
+      segmentos (un rebuild cierra y reabre). Diez invariantes de grabación con su test (plan.md).
+      E2E con libobs real (`GAMECLIP_SELFTEST=match`): rebuild a mitad, grabación manual y replay
+      durante la partida, tres recortes (uno cruzando segmentos) y uno en vivo; sin pérdida de
+      arranque (15–16 frames de latencia, lo normal) y temporales vacíos al terminar.
+- [ ] ARC Raiders: sin API ni log de eventos (Medal tampoco lo soporta). Solo detección visual:
+      `feature/eventos-arc-raiders`.
+- [ ] Rocket League: Stats API oficial en vivo (`DefaultStatsAPI.ini`, puerto 49123). Propuesto como
+      `feature/eventos-rocket-league`.
+
 ## Resueltos fuera del código
 
 ### ✅ Los juegos con anti-cheat exigen que `obs64.exe` esté FIRMADO (Helldivers 2) — ya no es un bug
@@ -1663,6 +1704,26 @@ funcionó fue medir directamente: comparar la firma de los binarios. Cuando una 
 dato sin encajar (aquí: que elevar a admin no cambiara nada), ese dato es la pista, no el ruido.
 
 ## Bugs abiertos (pendientes de su propia rama `fix/`)
+
+### 🐞 Un replay pedido justo al parar una grabación manual sale casi vacío
+
+> **Decisión del owner (2026-10-13):** anotado para arreglarlo después, en su propia rama.
+
+**Síntoma:** si se guarda un clip de replay (atajo, botón o mando) justo después de parar una grabación
+manual, el MP4 dura una fracción de segundo. Medido en los dos E2E de `GAMECLIP_SELFTEST=match`
+(2026-10-13): grabación manual de 3 s parada y replay acto seguido → **0,07 s** y **0,03 s**, con vídeo
+y las 4 pistas de audio, pero sin contenido útil.
+
+**Causa raíz:** `feature/buffer-pausado-al-grabar` para el búfer de repetición mientras dura la
+grabación manual y lo **rearranca de cero** al pararla (`settleAfterRecording` → `reconcileBuffer`).
+El replay inmediato guarda lo poco que lleva el búfer nuevo. Es preexistente: no lo introdujo
+`feature/eventos-auto-clip`, solo lo destapó su selftest.
+
+**Dirección del arreglo (a decidir en su spec):** que el replay justo tras una grabación devuelva algo
+útil (p. ej. no guardar si el búfer tiene menos de N segundos y avisar en el overlay, como ya se hace
+con `replay-skipped` durante la grabación), o no pausar el búfer con encoders por hardware, donde
+codificar dos veces apenas cuesta. Ojo con el invariante del overlay y con el coste en x264.
+
 
 ### 🐞 El perfil de juego se decide por proceso, no por ventana (menú de LoL)
 
