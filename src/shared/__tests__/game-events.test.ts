@@ -18,7 +18,7 @@ describe('catálogo de clips automáticos', () => {
   });
 
   it('los nombres de juego son los del detector', () => {
-    expect(AUTO_CLIP_GAMES.map((g) => g.game)).toEqual(['Fortnite', 'Valorant', 'League of Legends']);
+    expect(AUTO_CLIP_GAMES.map((g) => g.game)).toEqual(['Fortnite', 'Valorant', 'League of Legends', 'Rocket League']);
     expect(autoClipGame('Valorant')?.timing).toBe('postMatch');
     expect(autoClipGame('League of Legends')?.timing).toBe('live');
     expect(autoClipGame('Terraria')).toBeNull();
@@ -84,6 +84,7 @@ describe('autoClipGame con el nombre del launcher', () => {
     expect(autoClipGame('Fortnite®')?.game).toBe('Fortnite');
     expect(autoClipGame('  League of Legends™ ')?.game).toBe('League of Legends');
     expect(autoClipsActiveFor(DEFAULT_AUTO_CLIPS, 'VALORANT')).toBe(true);
+    expect(autoClipGame('Rocket League®')?.game).toBe('Rocket League'); // el caso del E2E (Epic)
     expect(autoClipGame('Fortnite Festival')).toBeNull();
   });
 });

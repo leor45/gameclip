@@ -194,6 +194,10 @@ describe('Ajustes — iconos en listas y mezcla', () => {
       const user = await irAAjustes();
       await user.click(screen.getByRole('link', { name: 'Desarrollo' }));
       const resumen = await screen.findByText(/3 juegos · 3 ejecutables/);
+      // Se entra por Grabación, cuyos iconos de clips automáticos también crean observadores: solo
+      // cuentan los de esta página.
+      observados.length = 0;
+      mock().icons.forGame.mockClear();
       // Abrir el desplegable (jsdom no dispara `toggle` solo al cambiar `open`).
       const details = resumen.closest('details')!;
       details.open = true;

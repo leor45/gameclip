@@ -4,6 +4,7 @@ import { BrowserWindow, app, desktopCapturer, dialog, ipcMain, screen, shell } f
 import { IpcChannel } from '@shared/ipc';
 import type { CaptureFrameResult, IpcContract } from '@shared/ipc';
 import { normalizeCaptureSettings, type CaptureSettings } from '@shared/capture';
+import type { RocketLeagueApiStatus } from '@shared/game-events';
 import { normalizePerfOverlay, type PerfOverlayConfig } from '@shared/perf';
 import { normalizeExportRequest, type ExportRequest, type ExportResult } from '@shared/export';
 import { computeGameStats, type ClipsQuery } from '@shared/library';
@@ -38,6 +39,8 @@ export interface GamesIpcDeps {
   suggestName: (executable: string) => Promise<string | null>;
   installed: () => InstalledGameInfo[];
   setExcluded: (list: ExcludedGame[]) => Promise<ExcludedGame[]>;
+  rocketLeagueStatus: () => RocketLeagueApiStatus;
+  enableRocketLeague: () => RocketLeagueApiStatus;
 }
 
 /**
@@ -139,7 +142,9 @@ export function registerIpcHandlers(
     const opciones = {
       title: 'Elegir carpeta de clips',
       defaultPath: capture.outputDir(),
-      properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
+      properties: ['openDirectory', 'createDirectory'] as Array<
+        'openDirectory' | 'createDirectory'
+      >,
     };
     const eleccion = win
       ? await dialog.showOpenDialog(win, opciones)
@@ -173,6 +178,8 @@ export function registerIpcHandlers(
     ipcMain.handle(IpcChannel.GamesSetExcluded, (_event, list: unknown) =>
       games.setExcluded(normalizeExcludedGames(list)),
     );
+    ipcMain.handle(IpcChannel.GamesRocketLeagueStatus, () => games.rocketLeagueStatus());
+    ipcMain.handle(IpcChannel.GamesRocketLeagueEnable, () => games.enableRocketLeague());
   }
 
   // Sin biblioteca (DB no disponible): los invoke fallan con mensaje claro en el renderer.
@@ -200,8 +207,7 @@ export function registerIpcHandlers(
     IpcChannel.LibrarySetMedia,
     (_event, req: { id: number; durationSeconds?: unknown; thumbnailDataUrl?: unknown }) =>
       library.setClipMedia(mustId(req?.id), {
-        durationSeconds:
-          typeof req?.durationSeconds === 'number' ? req.durationSeconds : undefined,
+        durationSeconds: typeof req?.durationSeconds === 'number' ? req.durationSeconds : undefined,
         thumbnailDataUrl:
           typeof req?.thumbnailDataUrl === 'string' ? req.thumbnailDataUrl : undefined,
       }),
@@ -252,7 +258,8 @@ export function registerIpcHandlers(
       // precedencia y se traducen a ganancias; el editor simple manda `mutedTracks` (mute on/off).
       // Un archivo sin pistas de audio exporta sin audio (ver `exportAudioSelection`).
       const conSeleccion =
-        request.format === 'mp4' && (request.trackVolumes !== undefined || request.mutedTracks !== undefined);
+        request.format === 'mp4' &&
+        (request.trackVolumes !== undefined || request.mutedTracks !== undefined);
       const { audioTracks, audioGains } = conSeleccion
         ? exportAudioSelection(await exporter.probeTracks(clip.filePath), request)
         : {};

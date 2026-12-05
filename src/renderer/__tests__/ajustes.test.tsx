@@ -442,3 +442,29 @@ describe('Ajustes — Grabación: clips automáticos', () => {
     expect(within(fortnite).getByText(/Grabar repeticiones/)).toBeInTheDocument();
   });
 });
+
+describe('Ajustes — Grabación: Rocket League', () => {
+  it('si la API está apagada ofrece activarla, y al activarla avisa de reiniciar el juego', async () => {
+    const user = await irAAjustes();
+    await screen.findByText('Clips automáticos');
+    const rl = screen.getByText('Rocket League', { selector: 'summary span' }).closest('details')!;
+    await user.click(within(rl).getByText('Rocket League'));
+    expect(within(rl).getByLabelText('Parada épica')).toBeChecked();
+    await user.click(await within(rl).findByRole('button', { name: 'Activar en Rocket League' }));
+    expect(mock().games.enableRocketLeagueApi).toHaveBeenCalledTimes(1);
+    expect(await within(rl).findByText(/API de estadísticas activada \(puerto 49123\)/)).toBeInTheDocument();
+    expect(within(rl).getByText(/reinícialo para que la use/)).toBeInTheDocument();
+    expect(within(rl).queryByRole('button', { name: 'Activar en Rocket League' })).toBeNull();
+  });
+
+  it('si ya estaba activa no ofrece el botón', async () => {
+    mock().games.rocketLeagueStatus.mockResolvedValue({ enabled: true, port: 49123, configPath: 'C:/x.ini' });
+    const user = await irAAjustes();
+    await screen.findByText('Clips automáticos');
+    const rl = screen.getByText('Rocket League', { selector: 'summary span' }).closest('details')!;
+    await user.click(within(rl).getByText('Rocket League'));
+    expect(await within(rl).findByText(/API de estadísticas activada/)).toBeInTheDocument();
+    expect(within(rl).queryByRole('button', { name: 'Activar en Rocket League' })).toBeNull();
+    expect(mock().games.enableRocketLeagueApi).not.toHaveBeenCalled();
+  });
+});

@@ -9,6 +9,7 @@ import type {
   DisplayInfo,
   EncoderInfo,
 } from './capture';
+import type { RocketLeagueApiStatus } from './game-events';
 import type { ExportProgress, ExportRequest, ExportResult } from './export';
 import type { ExcludedGame, GameIndex, InstalledGameInfo } from './games';
 import type { Clip, ClipPatch, ClipsQuery, StorageStats } from './library';
@@ -39,6 +40,8 @@ export const IpcChannel = {
   GamesSuggestName: 'games:suggest-name',
   GamesListInstalled: 'games:list-installed',
   GamesSetExcluded: 'games:set-excluded',
+  GamesRocketLeagueStatus: 'games:rocket-league-status',
+  GamesRocketLeagueEnable: 'games:rocket-league-enable',
   LibraryList: 'library:list',
   LibraryGet: 'library:get',
   LibraryGames: 'library:games',
@@ -163,6 +166,10 @@ export interface IpcContract {
   [IpcChannel.GamesRescan]: { request: { force?: boolean }; response: GameIndex };
   /** Nombre propuesto para un ejecutable al darlo de alta a mano; null si no se deduce nada. */
   [IpcChannel.GamesSuggestName]: { request: { executable: string }; response: string | null };
+  /** Estado de la Stats API de Rocket League (clips automáticos). */
+  [IpcChannel.GamesRocketLeagueStatus]: { request: void; response: RocketLeagueApiStatus };
+  /** Activa la Stats API en el `TAStatsAPI.ini` del usuario; devuelve el estado nuevo. */
+  [IpcChannel.GamesRocketLeagueEnable]: { request: void; response: RocketLeagueApiStatus };
   /** Juegos que devolvieron los launchers (también los excluidos), para la lista «no son juegos». */
   [IpcChannel.GamesListInstalled]: { request: void; response: InstalledGameInfo[] };
   /** Guarda la lista «no son juegos» (sin reconstruir la captura) y re-indexa; devuelve la lista guardada. */
@@ -268,6 +275,10 @@ export interface GamesApi {
   listInstalled(): Promise<InstalledGameInfo[]>;
   /** Guarda la lista «no son juegos» al momento y re-indexa. */
   setExcluded(list: ExcludedGame[]): Promise<ExcludedGame[]>;
+  /** Estado de la Stats API de Rocket League (hay que activarla para sus clips automáticos). */
+  rocketLeagueStatus(): Promise<RocketLeagueApiStatus>;
+  /** La activa escribiendo el `TAStatsAPI.ini` del usuario. Hay que reiniciar el juego. */
+  enableRocketLeagueApi(): Promise<RocketLeagueApiStatus>;
 }
 
 export interface LibraryApi {
