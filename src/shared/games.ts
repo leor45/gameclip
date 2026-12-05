@@ -106,6 +106,19 @@ export function exeKey(executable: string): string {
   return base.toLowerCase().replace(/\.exe$/, '');
 }
 
+/** Binario real de un juego de Unreal (`<Proyecto>-Win64-Shipping.exe`, o `-WinGDK-` en Game Pass). */
+const BINARIO_UNREAL = /-win(64|gdk)-shipping$/;
+
+/**
+ * Cuánto «es el juego» un ejecutable frente a otros del MISMO juego vivos a la vez (más = mejor).
+ * Hay juegos de Unreal cuyo stub sigue vivo toda la sesión junto al binario real (`b1.exe` y
+ * `b1-Win64-Shipping.exe` en Black Myth: Wukong): el stub no tiene ventana ni audio, así que
+ * capturar su audio deja la pista del juego muda.
+ */
+export function executableRank(executable: string): number {
+  return BINARIO_UNREAL.test(exeKey(executable)) ? 1 : 0;
+}
+
 /** `?` o U+FFFD: lo que dejaba un carácter no ASCII al pasar por la codepage OEM antes de la 0.9.8. */
 const COMODIN_CORRUPTO = /[?\uFFFD]/;
 

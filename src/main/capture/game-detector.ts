@@ -5,6 +5,7 @@ import {
   KNOWN_GAME_PROCESSES,
   UNKNOWN_EXE_REFRESH_COOLDOWN_MS,
   exeKey,
+  executableRank,
   findCustomGame,
   findRunningGamesMatch,
 } from '@shared/games';
@@ -92,7 +93,7 @@ export class GameDetector extends EventEmitter {
     try {
       const names = await this.list();
       this.checkNovelty(names);
-      const matches = this.keepExecutables(
+      const matches = this.chooseExecutables(
         findRunningGamesMatch(names, { customGames: this.customGames, index: this.index }),
         names,
       );
@@ -129,24 +130,36 @@ export class GameDetector extends EventEmitter {
   }
 
   /**
-   * Ejecutable pegajoso por juego. `findRunningGamesMatch` se queda con el PRIMER proceso de cada
-   * juego en el orden de tasklist; con el lanzador y el exe real del mismo juego vivos a la vez, el
-   * elegido podría saltar de uno a otro entre sondeos y re-apuntar la captura en cada salto. Si el
-   * ejecutable confirmado de un juego sigue en marcha —y sigue resolviéndose como ESE juego—, se
-   * conserva; si no, vale el del matching. Así el relevo ocurre una vez: cuando el viejo se cierra.
+   * Ejecutable de cada juego cuando corren varios suyos a la vez. `findRunningGamesMatch` se queda
+   * con el PRIMER proceso de cada juego en el orden de tasklist, y eso no basta:
+   *
+   * - **Rango:** gana el binario real de Unreal (`executableRank`) aunque el stub siga vivo. En Black
+   *   Myth: Wukong `b1.exe` no se cierra nunca y, quedándose con él, el audio del juego salía mudo.
+   * - **Pegajoso (D4-BUG-1):** a igual rango, si el ejecutable confirmado sigue en marcha —y sigue
+   *   resolviéndose como ESE juego—, se conserva. Con el lanzador y el exe real vivos a la vez, el
+   *   elegido podría si no saltar de uno a otro entre sondeos y re-apuntar la captura en cada salto.
+   *
+   * Los candidatos se resuelven con el mismo criterio que el matching: un re-índice o un manual
+   * editado pueden haber hecho de un exe vivo otro juego (o ninguno), y entonces no representa a este.
    */
-  private keepExecutables(matches: RunningGameMatch[], processNames: string[]): RunningGameMatch[] {
-    if (this.running.length === 0) return matches;
-    const vivos = new Set(processNames.map(exeKey));
+  private chooseExecutables(matches: RunningGameMatch[], processNames: string[]): RunningGameMatch[] {
     const ctx = { customGames: this.customGames, index: this.index };
+    const candidatos = new Map<string, string[]>(); // juego → ejecutables vivos, en orden de tasklist
+    for (const raw of processNames) {
+      const match = findRunningGamesMatch([raw], ctx)[0];
+      if (!match) continue;
+      const lista = candidatos.get(match.name) ?? [];
+      if (!lista.includes(match.executable)) lista.push(match.executable);
+      candidatos.set(match.name, lista);
+    }
     return matches.map((match) => {
-      const previo = this.running.find((g) => g.name === match.name);
-      if (!previo || previo.executable === match.executable) return match;
-      if (!vivos.has(exeKey(previo.executable))) return match;
-      // Mismo criterio que el matching: un re-índice o un manual editado pueden haberlo hecho otro
-      // juego (o ninguno), y entonces no puede seguir representando a este.
-      const sigueSiendo = findRunningGamesMatch([previo.executable], ctx)[0]?.name === match.name;
-      return sigueSiendo ? { ...match, executable: previo.executable } : match;
+      const lista = candidatos.get(match.name) ?? [match.executable];
+      const mejor = Math.max(...lista.map(executableRank));
+      const previo = this.running.find((g) => g.name === match.name)?.executable;
+      const previoKey = previo === undefined ? null : exeKey(previo);
+      const conservado = lista.find((exe) => exeKey(exe) === previoKey && executableRank(exe) === mejor);
+      const elegido = conservado ?? lista.find((exe) => executableRank(exe) === mejor)!;
+      return elegido === match.executable ? match : { ...match, executable: elegido };
     });
   }
 

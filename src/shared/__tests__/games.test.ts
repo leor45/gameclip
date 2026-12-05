@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   KNOWN_GAME_PROCESSES,
   customExeMatches,
+  executableRank,
   findCustomGame,
   findRunningGame,
   findRunningGamesMatch,
@@ -251,5 +252,18 @@ describe('juegos manuales guardados con el nombre corrupto (regresión B3-1)', (
     expect(customExeMatches('a?b', 'aééb')).toBe(false);
     expect(customExeMatches('ab', 'ab')).toBe(true);
     expect(customExeMatches('ab', 'aB')).toBe(false); // recibe claves ya normalizadas por exeKey
+  });
+});
+
+describe('executableRank (el binario real de Unreal gana al stub del mismo juego)', () => {
+  it('el *-Win64-Shipping y el *-WinGDK-Shipping valen más que cualquier otro', () => {
+    expect(executableRank('b1-Win64-Shipping.exe')).toBe(1);
+    expect(executableRank('Juego-WinGDK-Shipping.exe')).toBe(1);
+    expect(executableRank('C:\\Juegos\\SB-Win64-Shipping.EXE')).toBe(1);
+    expect(executableRank('b1.exe')).toBe(0);
+    expect(executableRank('stub.exe')).toBe(0);
+    // Solo el sufijo completo: otras configuraciones o nombres parecidos no cuentan.
+    expect(executableRank('juego-win64-shippingtool.exe')).toBe(0);
+    expect(executableRank('shipping.exe')).toBe(0);
   });
 });
