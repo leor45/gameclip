@@ -1601,7 +1601,7 @@ Maqueta: https://claude.ai/artifact/4wraWefCYqivnXti8XFYok
 - [x] Cabeceras en su columna (icono por rol, nombre, volumen 0–200 % visible, quitar/restaurar) y barra
       de herramientas con iconos dibujados, como la maqueta aprobada del rediseño.
 
-## Clips automáticos por eventos de juego (2026-10-13) — 🚧 en `feature/eventos-auto-clip`, pendiente de aprobación
+## Clips automáticos por eventos de juego (2026-10-13) — ✅ publicado en v1.1.0 (portable)
 
 Spec/plan: `spec/work/feature-eventos-auto-clip/`. Las fuentes de datos salen de un análisis estático
 del grabador de Medal (descompilado en una carpeta temporal, ya borrada; no se copió código).
@@ -1706,7 +1706,7 @@ overlay en un frame, la resolución de un clip— y las tres las tumbó el owner
 funcionó fue medir directamente: comparar la firma de los binarios. Cuando una explicación deje un
 dato sin encajar (aquí: que elevar a admin no cambiara nada), ese dato es la pista, no el ruido.
 
-## Audio mudo en Black Myth: Wukong (2026-10-29) — 🚧 en `fix/audio-lanzador-wukong`, sale con los clips automáticos
+## Audio mudo en Black Myth: Wukong (2026-10-29) — ✅ publicado en v1.1.0 (portable)
 
 Spec/plan: `spec/work/fix-audio-lanzador-wukong/`.
 
@@ -1717,8 +1717,8 @@ Spec/plan: `spec/work/fix-audio-lanzador-wukong/`.
   rango. Arregla también a Stellar Blade, DQ7R, 2XKO y The Outer Worlds si arrancan igual.
 
 **Verificado:** detector real con `tasklist` y el índice real del owner, con procesos falsos `b1.exe` →
-`b1-Win64-Shipping.exe`: hay relevo al Shipping con el stub vivo. **Pendiente:** un clip con el juego
-real que tenga audio en la pista del juego (lo prueba el owner).
+`b1-Win64-Shipping.exe`: hay relevo al Shipping con el stub vivo. El owner lo confirmó con el juego real
+(2026-12-05): los clips de Wukong salen con audio en la pista del juego.
 
 ## Bugs abiertos (pendientes de su propia rama `fix/`)
 

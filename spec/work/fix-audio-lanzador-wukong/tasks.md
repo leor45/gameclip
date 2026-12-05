@@ -25,12 +25,12 @@
       `better-sqlite3` de Node se compiló para la 22; es un problema del entorno, no del fix.
 - [x] Comprobación manual: detector real con `tasklist` y el índice real, procesos falsos `b1.exe` →
       `b1-Win64-Shipping.exe` → emite `b1.exe` y después `b1-win64-shipping.exe`.
-- [ ] Comprobación del owner: clip de Wukong con audio en la pista del juego (en la rama de pruebas
+- [x] Comprobación del owner (2026-12-05): clip de Wukong con audio en la pista del juego (en la rama de pruebas
       con los clips automáticos).
 
 ## Cierre
 
 - [x] Merge `--no-ff` en la rama de pruebas junto con los clips automáticos.
-- [ ] Aprobación del owner
-- [ ] Merge a `main` con `--no-ff` y rama borrada (`git branch -d`)
+- [x] Aprobación del owner (2026-12-05)
+- [x] Merge a `main` con `--no-ff` y rama borrada (`git branch -d`) — publicado en v1.1.0
 - [x] `spec/constitution/roadmap.md` actualizado
